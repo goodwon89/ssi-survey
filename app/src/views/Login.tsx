@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, auth, ApiError, IS_PREVIEW } from '../api';
-import { ADMIN_IDS, GROUP_COMPANIES, type LoginResult, type UserProfile } from '../types';
+import { GROUP_COMPANIES, isAdminId, type LoginResult, type UserProfile } from '../types';
 import { Icon } from '../ui';
 
 interface Props { onLoggedIn: (r: Extract<LoginResult, { status: 'ok' }>) => void }
@@ -16,13 +16,15 @@ export default function Login({ onLoggedIn }: Props) {
   const [pw1, setPw1] = useState('');
   const [pw2, setPw2] = useState('');
 
-  const isAdmin = ADMIN_IDS.includes(empId.trim().toLowerCase());
+  const isAdmin = isAdminId(empId.trim().toLowerCase());
 
   useEffect(() => { api.companies().then(setCompanies).catch(() => {}); }, []);
 
   const done = (r: LoginResult) => {
     if (r.status !== 'ok') return;
-    auth.set(r.role === 'admin' ? { token: r.token, role: 'admin', adminId: r.adminId } : { token: r.token, role: 'user', empId: r.profile.empId, name: r.profile.name, company: r.profile.company });
+    auth.set(r.role === 'admin' ? { token: r.token, role: 'admin', adminId: r.adminId }
+      : r.role === 'company' ? { token: r.token, role: 'company', adminId: r.adminId, company: r.company }
+      : { token: r.token, role: 'user', empId: r.profile.empId, name: r.profile.name, company: r.profile.company });
     onLoggedIn(r);
   };
 
@@ -57,9 +59,9 @@ export default function Login({ onLoggedIn }: Props) {
           <span className="label">상상인그룹 인재경영실</span>
         </div>
         <div className="stack s24">
-          <div className="brand-big">Voice <i>to</i><br />Value</div>
-          <p className="lead">진단 플랫폼</p>
-          <p style={{ color: '#CAC5BF', maxWidth: 420 }}>구성원의 솔직한 목소리가 더 나은 조직문화와 리더십의 출발점이 됩니다.</p>
+          <div className="brand-big">SSI <i>Survey</i></div>
+          <p className="lead">상상인그룹 진단 플랫폼</p>
+          <p style={{ color: '#CAC5BF', maxWidth: 420 }}>Group Survey(조직문화·리더십)와 SSI 1on1을 한 곳에서 참여하고 관리합니다.</p>
         </div>
         <div className="auth-steps">
           <span><b>처음 로그인</b>그룹사 · 사번 · 생년월일 6자리 → 비밀번호 설정</span>
@@ -70,7 +72,7 @@ export default function Login({ onLoggedIn }: Props) {
       <main className="auth-main" id="main">
         {IS_PREVIEW && (
           <div className="banner warn">
-            <span>미리보기 모드입니다. 데이터는 이 브라우저에만 저장됩니다.<br />예시 계정: 상상인 · 2027001 · 900115 / 관리자 ssiadmin · preview2027</span>
+            <span>미리보기 모드입니다. 데이터는 이 브라우저에만 저장됩니다.<br />예시 계정: 상상인 · 2027001 · 900115 / 관리자 ssiadmin · preview2027 / 그룹사 담당자 hr_ssi · preview2027</span>
           </div>
         )}
 
@@ -94,7 +96,7 @@ export default function Login({ onLoggedIn }: Props) {
               <input id="emp" type="text" inputMode="text" autoComplete="username" placeholder="사번을 입력하세요" value={empId} onChange={(e) => setEmpId(e.target.value)} required />
             </div>
             <div className="field">
-              <label htmlFor="secret">{isAdmin ? '관리자 비밀번호' : '비밀번호'}</label>
+              <label htmlFor="secret">{isAdmin ? '관리자·담당자 비밀번호' : '비밀번호'}</label>
               {!isAdmin && <span className="help">처음 로그인하시면 생년월일 6자리(예: 900115)를 입력해 주세요.</span>}
               <input id="secret" type="password" autoComplete={isAdmin ? 'current-password' : 'current-password'} placeholder={isAdmin ? '비밀번호를 입력하세요' : '비밀번호 또는 생년월일 6자리'} value={secret} onChange={(e) => setSecret(e.target.value)} required aria-invalid={!!error || undefined} />
             </div>

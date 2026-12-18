@@ -1,4 +1,4 @@
-export type QuestionType = 'score' | 'choice' | 'text';
+export type QuestionType = 'score' | 'choice' | 'multi' | 'text';
 
 export interface Question {
   id: string;
@@ -11,6 +11,10 @@ export interface Question {
   factor?: string;
   /** 해석 방향(정방향·부정 동기 등) */
   direction?: string;
+  /** 응답하지 않아도 제출 가능(서술형 선택 문항) */
+  optional?: boolean;
+  /** 서술형 최대 글자 수(기본 500) */
+  maxLength?: number;
 }
 
 export interface SectionHeader {
@@ -65,7 +69,7 @@ export interface SurveyResult {
   targetEmpName?: string;
   relation?: string;
   employeeInfo?: Record<string, string>;
-  answers: Record<string, string | number>;
+  answers: Record<string, string | number | string[]>;
   /** 응답 시작(서약 완료) 시각 */
   startedAt?: string;
 }
@@ -87,6 +91,7 @@ export interface UserProfile {
 export type LoginResult =
   | { status: 'ok'; token: string; role: 'user'; profile: UserProfile }
   | { status: 'ok'; token: string; role: 'admin'; adminId: string }
+  | { status: 'ok'; token: string; role: 'company'; adminId: string; company: string }
   | { status: 'needPassword'; setupToken: string; profile: UserProfile };
 
 export interface DashboardItem {
@@ -97,6 +102,15 @@ export interface DashboardItem {
 }
 
 export const ADMIN_IDS = ['ssiadmin', 'hr_master'];
+/** 관리자 ID: 인재경영실(ADMIN_IDS) + 그룹사 담당자(hr_ 로 시작). 사번과 겹치지 않게 소문자 hr_ 규칙 */
+export const isAdminId = (v: string) => { const id = v.trim().toLowerCase(); return ADMIN_IDS.includes(id) || /^hr_[a-z0-9_]{2,30}$/.test(id); };
+
+/** 그룹사 담당자 계정(자사 응답률만 열람) */
+export interface CompanyAdmin { adminId: string; company: string; createdAt: string }
+
+/** 플랫폼 기능(허브 카드) */
+export type Module = 'group' | '1on1';
+export const moduleOf = (s: { type: string }): Module => (s.type === '1on1' ? '1on1' : 'group');
 
 export const GROUP_COMPANIES = [
   '상상인',

@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { createGasRuntime, type Store } from '../src/mock/gasShim';
 import { PRESETS } from '../src/seed';
+import { OO_PRESET } from '../src/oneonone';
 
 let pass = 0, fail = 0;
 const ok = (cond: unknown, name: string, extra?: unknown) => {
@@ -138,6 +139,58 @@ console.log('분석 스냅샷');
   ok(C({ action: 'getSnapshot', token: AT, id }).data === big, '조각 순서대로 다시 합침');
   ok(!C({ action: 'getSnapshot', token: 'bad', id }).ok, '관리자 토큰 필요');
   ok(C({ action: 'deleteSnapshot', token: AT, id }).data.length === 0, '삭제');
+}
+
+console.log('SSI 1on1');
+{
+  ok(C({ action: 'saveSession', token: AT, session: { id: 'O27', title: 'SSI 1on1', ...OO_PRESET, startDate: kst(-1), endDate: kst(10), createdAt: '' } }).ok, '1on1 회차 저장');
+  C({ action: 'uploadAssignments', token: AT, sessionId: 'O27', rows: [
+    { ...person('A001', '가나다', '상상인', '900115'), '본부(실)': '경영본부', 직책: '팀원', 입사일: '2021-03-02', '진단 구분': '일반' },
+    { ...person('Q900', '나다라', '상상인', '880101'), '본부(실)': '경영본부', 직책: '팀장', 입사일: '2010-01-01', '진단 구분': '일반' },
+    { ...person('Q901', '다라마', '엠아이텍', '870101'), '진단 구분': '일반' },
+  ] });
+  const dd = C({ action: 'dashboard', token: UT }).data.find((x: any) => x.session.id === 'O27');
+  ok(dd && dd.general && dd.general.submitted === false, '대시보드에 1on1 표시');
+  const qs = C({ action: 'getSession', token: UT, sessionId: 'O27' }).data.questions;
+  ok(qs.length === 18 && qs.find((q: any) => q.id === 'q10').type === 'multi', '1on1 18문항(Q1~3·Q5는 명단 값), Q10 복수 선택');
+  const ans: Record<string, unknown> = { q4: '1년~2년', q6: '3회 이상', q7: '정기 일정으로 등록되어 있다', q8: '1개월 이내', q9: '30~60분', q10: ['대면', '식사·티타임'] };
+  for (let i = 11; i <= 20; i++) ans['q' + i] = 5;
+  ok(C({ action: 'submit', token: UT, sessionId: 'O27', answers: { ...ans, q6: '5회' } }).error?.includes('선택형'), '보기에 없는 값 거부');
+  ok(C({ action: 'submit', token: UT, sessionId: 'O27', answers: { ...ans, q10: ['대면', '없는 형식'] } }).error?.includes('선택형'), '복수 선택도 보기 검사');
+  ok(C({ action: 'submit', token: UT, sessionId: 'O27', answers: { ...ans, q10: [] } }).error?.includes('모든 문항'), '복수 선택 비우면 거부');
+  const sub = C({ action: 'submit', token: UT, sessionId: 'O27', answers: { ...ans, q21: 'x'.repeat(300) } });
+  ok(sub.ok, '서술형(선택) 비워도·길어도 제출', sub);
+  ok(C({ action: 'submit', token: UT, sessionId: 'O27', answers: ans }).error?.includes('이미 제출'), '중복 제출 거부');
+  const rows = C({ action: 'oneOnOneResults', token: AT, sessionId: 'O27' }).data;
+  ok(rows.length === 1 && rows[0].그룹사명 === '상상인' && rows[0].직책자 === 'N' && rows[0].근속 && rows[0].answers.q21.length === 200, '응답 저장(서술형 200자 제한, 근속 구간)', rows[0]);
+  const raw = gas.readAll_('oneonone')[0];
+  ok(!JSON.stringify(raw).includes('A001') && !JSON.stringify(raw).includes('가나다') && /^\d{4}-\d{2}-\d{2}$/.test(raw.date), '응답 시트에 사번·이름 없음, 날짜만');
+  const par = gas.readAll_('participation');
+  ok(par.length === 1 && par[0]['사번'] === 'A001' && !('answers' in par[0]), '참여 기록에는 응답 내용 없음');
+  ok(C({ action: 'submissions', token: AT, sessionId: 'O27' }).data[0].empId === 'A001', '참여 현황은 참여 기록 기준');
+  ok(C({ action: 'dashboard', token: UT }).data.find((x: any) => x.session.id === 'O27').general.submitted === true, '제출 후 참여 완료 표시');
+  ok(!C({ action: 'oneOnOneResults', token: UT, sessionId: 'O27' }).ok, '임직원 토큰으로 1on1 응답 조회 불가');
+  const hs = C({ action: 'hubStats', token: AT }).data.find((x: any) => x.sessionId === 'O27');
+  ok(hs.assigned === 3 && hs.done === 1, '허브 응답률(1on1)', hs);
+
+  console.log('그룹사 담당자');
+  ok(C({ action: 'saveCompanyAdmin', token: AT, adminId: 'ssiadmin', company: '상상인', password: 'Company2027x' }).error?.includes('hr_'), 'ID 규칙(hr_)');
+  ok(C({ action: 'saveCompanyAdmin', token: AT, adminId: 'hr_ssi', company: '상상인', password: 'short1' }).error?.includes('10자'), '비밀번호 규칙');
+  const ca = C({ action: 'saveCompanyAdmin', token: AT, adminId: 'HR_SSI', company: '상상인', password: 'Company2027x' });
+  ok(ca.ok && ca.data.length === 1 && ca.data[0].adminId === 'hr_ssi', '담당자 계정 생성');
+  ok(!C({ action: 'saveCompanyAdmin', token: UT, adminId: 'hr_x1', company: '상상인', password: 'Company2027x' }).ok, '임직원은 담당자 계정 못 만듦');
+  const cl = C({ action: 'login', empId: 'hr_ssi', secret: 'Company2027x' });
+  ok(cl.ok && cl.data.role === 'company' && cl.data.company === '상상인', '담당자 로그인(회사 정보)');
+  const CT = cl.data.token;
+  ok(C({ action: 'adminLoad', token: CT }).code === 'AUTH' && C({ action: 'oneOnOneResults', token: CT, sessionId: 'O27' }).code === 'AUTH' && C({ action: 'exportResults', token: CT, sessionId: 'C27' }).code === 'AUTH', '담당자는 결과·전체 명단 조회 불가');
+  const cload = C({ action: 'companyLoad', token: CT }).data;
+  ok(cload.assignments.every((r: any) => r['그룹사명'] === '상상인' && r['생년월일'] === undefined) && cload.sessions.every((s: any) => !s.questions), '자사 명단만(생년월일 제외), 문항 없이');
+  ok(!cload.assignments.some((r: any) => r['사번'] === 'Q901'), '다른 그룹사 명단 안 보임');
+  const cs = C({ action: 'companySubmissions', token: CT, sessionId: 'O27' }).data;
+  ok(cs.length === 1 && cs[0].empId === 'A001', '자사 참여 여부만');
+  ok(C({ action: 'deleteCompanyAdmin', token: AT, adminId: 'hr_ssi' }).data.length === 0, '담당자 계정 삭제');
+  ok(!C({ action: 'login', empId: 'hr_ssi', secret: 'Company2027x' }).ok, '삭제 후 로그인 불가');
+  ok(C({ action: 'deleteCompanyAdmin', token: AT, adminId: 'ssiadmin' }).error?.includes('지울 수 없'), '인재경영실 계정 삭제 불가');
 }
 
 console.log('잠금 · 초기화');

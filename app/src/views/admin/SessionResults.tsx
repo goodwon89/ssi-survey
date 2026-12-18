@@ -5,17 +5,22 @@ import * as XLSX from 'xlsx';
 import type { Assignment, SubmissionKey, SurveySession } from '../../types';
 import { Icon, useUI } from '../../ui';
 import { withMeta } from '../../seed';
+import { isOneOnOne } from '../../oneonone';
 
 interface Props {
   session: SurveySession;
   assignments: Assignment[];
   setAssignments: (a: Assignment[]) => void;
   onBack: () => void;
+  /** 그룹사 담당자: 자사 참여 여부만 보고, 지우거나 결과를 받을 수 없음 */
+  companyView?: boolean;
 }
 
-export default function SessionResults({ session, assignments, setAssignments, onBack }: Props) {
+export default function SessionResults({ session, assignments, setAssignments, onBack, companyView }: Props) {
   const ui = useUI();
   const multi = session.surveyType === '다면';
+  const oo = isOneOnOne(session);
+  const canDelete = (done: boolean) => !companyView && !(done && oo); // 1on1 응답은 사람과 이어지지 않아 개별 삭제 불가
   const [subs, setSubs] = useState<SubmissionKey[] | null>(null);
   const [group, setGroup] = useState('전체');
   const [q, setQ] = useState('');
@@ -23,7 +28,7 @@ export default function SessionResults({ session, assignments, setAssignments, o
   const [busy, setBusy] = useState(false);
   const [onlyShort, setOnlyShort] = useState(true);
 
-  const load = () => api.submissions(session.id).then(setSubs).catch((e) => { setSubs([]); ui.toast(e.message, true); });
+  const load = () => (companyView ? api.companySubmissions(session.id) : api.submissions(session.id)).then(setSubs).catch((e) => { setSubs([]); ui.toast(e.message, true); });
   useEffect(() => { load(); }, [session.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const targets = useMemo(() => assignments.filter((a) => a.sessionId === session.id && (a['진단 구분'] || '일반') === (multi ? '다면' : '일반')), [assignments, session.id, multi]);
@@ -136,7 +141,7 @@ export default function SessionResults({ session, assignments, setAssignments, o
             )}
           </div>
           {!done && <span className="chip line">미완료</span>}
-          {confirmKey !== k && (
+          {confirmKey !== k && canDelete(done) && (
             <button className="btn xs ghost" style={{ color: 'var(--bad)' }} onClick={() => setConfirmKey(k)} title={done ? '응답 기록을 삭제하여 재응답할 수 있게 합니다.' : '해당 임직원의 진단 배정을 삭제합니다.'}>
               {done ? '응답 삭제' : '배정 삭제'}
             </button>
@@ -160,12 +165,12 @@ export default function SessionResults({ session, assignments, setAssignments, o
       <section className="card admin-section stack s24">
         <div className="row between" style={{ alignItems: 'flex-start' }}>
           <div className="stack s8">
-            <div className="row"><h2>{session.title} - 참여 현황</h2><span className="chip acc">{multi ? '다면진단' : '일반진단'}</span></div>
-            <p className="small faint">새로고침을 누르면 최신 제출 현황을 불러옵니다.</p>
+            <div className="row"><h2>{session.title} - 참여 현황</h2><span className="chip acc">{oo ? 'SSI 1on1' : multi ? '다면진단' : '일반진단'}</span></div>
+            <p className="small faint">{oo ? '1on1 진단은 응답 내용과 참여자를 따로 저장합니다. 이 화면은 누가 참여했는지만 보여 주며, 응답 내용은 [SSI 1on1 분석]에서 5명 이상 단위로만 봅니다.' : '새로고침을 누르면 최신 제출 현황을 불러옵니다.'}</p>
           </div>
           <div className="btns">
             <button className="btn sm line" onClick={() => { setSubs(null); load(); }}><Icon name="refresh" className="icon sm" />새로고침</button>
-            <button className="btn sm" onClick={download} disabled={busy || !subs?.length}><Icon name="download" className="icon sm" />결과 엑셀 다운로드 ({subs?.length ?? 0}건)</button>
+            {!oo && !companyView && <button className="btn sm" onClick={download} disabled={busy || !subs?.length}><Icon name="download" className="icon sm" />결과 엑셀 다운로드 ({subs?.length ?? 0}건)</button>}
             <button className="btn sm sec2" onClick={() => (incompleteAll.length ? exportIncomplete(session, incompleteAll) : ui.alert('알림', '미참여자가 없습니다.'))}><Icon name="download" className="icon sm" />미참여자 엑셀 다운로드 ({incompleteAll.length}건)</button>
           </div>
         </div>

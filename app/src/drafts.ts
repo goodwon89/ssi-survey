@@ -3,7 +3,7 @@ const PREFIX = 'v2v-draft:';
 const TTL = 14 * 86400000;
 
 export interface Draft {
-  answers: Record<string, string | number>;
+  answers: Record<string, string | number | string[]>;
   startedAt: string;
   savedAt: number;
 }

@@ -95,6 +95,7 @@ function makeSheet(data: SheetData) {
     getDataRange: () => { trimEmpty(); return range(1, 1, Math.max(1, data.rows.length), width()); },
     appendRow: (v: unknown[]) => { trimEmpty(); data.rows.push(v.map((x) => (x == null ? '' : String(x)))); },
     deleteRow: (r: number) => { data.rows.splice(r - 1, 1); },
+    insertRowBefore: (r: number) => { data.rows.splice(r - 1, 0, []); },
     deleteRows: (r: number, n: number) => { data.rows.splice(r - 1, n); },
     setFrozenRows: () => {},
   };

@@ -1,5 +1,8 @@
 // API 클라이언트 — 운영: Apps Script 웹 앱 / 미리보기: 브라우저 안에서 같은 Code.gs 실행
-import type { Assignment, DashboardItem, LoginResult, SubmissionKey, SurveyResult, SurveySession } from './types';
+import type { Assignment, CompanyAdmin, DashboardItem, LoginResult, SubmissionKey, SurveyResult, SurveySession } from './types';
+import type { OoRow } from './oneonone';
+
+export interface HubStat { sessionId: string; assigned: number; done: number }
 
 export interface SnapshotMeta { id: string; createdAt: string; adminId: string; label: string; size: number }
 
@@ -39,9 +42,9 @@ async function call<T>(body: Body): Promise<T> {
 }
 
 // ---- 토큰 보관(탭을 닫으면 사라지도록 sessionStorage) ----
-const TOKEN_KEY = 'v2v-token';
+const TOKEN_KEY = 'ssi-survey-token';
 const store = {
-  get(): { token: string; role: 'user' | 'admin'; name?: string; empId?: string; company?: string; adminId?: string } | null {
+  get(): { token: string; role: 'user' | 'admin' | 'company'; name?: string; empId?: string; company?: string; adminId?: string } | null {
     try { return JSON.parse(sessionStorage.getItem(TOKEN_KEY) || 'null'); } catch { return null; }
   },
   set(v: unknown) { try { sessionStorage.setItem(TOKEN_KEY, JSON.stringify(v)); } catch { /* 저장 불가 환경 */ } },
@@ -58,9 +61,16 @@ export const api = {
 
   dashboard: () => call<DashboardItem[]>({ action: 'dashboard', token: token() }),
   getSession: (sessionId: string) => call<SurveySession>({ action: 'getSession', token: token(), sessionId }),
-  submit: (p: { sessionId: string; targetEmpId?: string; relation?: string; answers: Record<string, string | number>; startedAt?: string }) =>
+  submit: (p: { sessionId: string; targetEmpId?: string; relation?: string; answers: Record<string, string | number | string[]>; startedAt?: string }) =>
     call<{ submitted: true }>({ action: 'submit', token: token(), ...p }),
 
+  hubStats: () => call<HubStat[]>({ action: 'hubStats', token: token() }),
+  oneOnOneResults: (sessionId: string) => call<OoRow[]>({ action: 'oneOnOneResults', token: token(), sessionId }),
+  listCompanyAdmins: () => call<CompanyAdmin[]>({ action: 'listCompanyAdmins', token: token() }),
+  saveCompanyAdmin: (p: { adminId: string; company: string; password: string }) => call<CompanyAdmin[]>({ action: 'saveCompanyAdmin', token: token(), ...p }),
+  deleteCompanyAdmin: (adminId: string) => call<CompanyAdmin[]>({ action: 'deleteCompanyAdmin', token: token(), adminId }),
+  companyLoad: () => call<{ company: string; sessions: SurveySession[]; assignments: Assignment[] }>({ action: 'companyLoad', token: token() }),
+  companySubmissions: (sessionId: string) => call<SubmissionKey[]>({ action: 'companySubmissions', token: token(), sessionId }),
   adminLoad: () => call<{ sessions: SurveySession[]; assignments: Assignment[] }>({ action: 'adminLoad', token: token() }),
   saveSession: (session: SurveySession) => call<SurveySession[]>({ action: 'saveSession', token: token(), session }),
   deleteSession: (sessionId: string) => call<SurveySession[]>({ action: 'deleteSession', token: token(), sessionId }),

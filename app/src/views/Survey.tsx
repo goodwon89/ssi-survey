@@ -5,6 +5,11 @@ import { Icon, Paragraphs, useUI } from '../ui';
 import type { StartTarget } from './Dashboard';
 import { personalize } from '../personalize';
 import { clearDraft, draftKey, loadDraft, saveDraft } from '../drafts';
+import { isOneOnOne } from '../oneonone';
+
+type Ans = string | number | string[];
+const isEmpty = (v: Ans | undefined) => v === undefined || (Array.isArray(v) ? v.length === 0 : String(v).trim() === '');
+const NONE = '진행한 적 없음';
 
 interface Props {
   sessionId: string;
@@ -25,6 +30,13 @@ const protectLong = (multi: boolean) =>
   (multi ? '평가 대상 리더에게도 누가 어떻게 응답했는지 알리지 않습니다. ' : '') +
   '응답 때문에 불이익을 받는 일은 없으니 평소 느끼신 그대로 답해 주세요.';
 
+// SSI 1on1 — 「1on1 운영 현황 분석 및 문화 정착 방안」 p.4 운영 원칙
+const OO_PROTECT_SHORT = '응답은 사번·이름과 분리해 저장하며, 5명 이상 모인 팀 단위로만 집계합니다. 평가에는 쓰지 않습니다.';
+const OO_PROTECT_LONG =
+  '응답 내용은 사번·이름 없이 소속과 직위만 남겨 저장하고, 누가 참여했는지는 따로 기록합니다. 두 기록은 서로 이어지지 않습니다. ' +
+  '결과는 5명 이상 모인 팀 단위로만 보며, 5명이 안 되는 팀은 본부로 합쳐 봅니다. 리더에게 누가 어떻게 답했는지 알리지 않고, 평가에도 쓰지 않습니다. ' +
+  '최근 3개월 동안 실제로 겪은 그대로 답해 주세요.';
+
 function headerAt(session: SurveySession, idx: number): SectionHeader | undefined {
   return (session.sectionHeaders || []).find((h) => h.startIndex === idx);
 }
@@ -32,7 +44,7 @@ function headerAt(session: SurveySession, idx: number): SectionHeader | undefine
 export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLost }: Props) {
   const ui = useUI();
   const [session, setSession] = useState<SurveySession | null>(null);
-  const [answers, setAnswers] = useState<Record<string, string | number>>({});
+  const [answers, setAnswers] = useState<Record<string, Ans>>({});
   const [pledged, setPledged] = useState(false);
   const [oathOpen, setOathOpen] = useState(true);
   const [showMissing, setShowMissing] = useState(false);
@@ -64,12 +76,21 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
     });
   }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const total = session?.questions.length || 0;
-  const answered = useMemo(() => session ? session.questions.filter((q) => String(answers[q.id] ?? '').trim() !== '').length : 0, [answers, session]);
+  const required = useMemo(() => (session ? session.questions.filter((q) => !q.optional) : []), [session]);
+  const total = required.length;
+  const answered = useMemo(() => required.filter((q) => !isEmpty(answers[q.id])).length, [answers, required]);
   const pct = total ? Math.round((answered / total) * 100) : 0;
-  const missing = session ? session.questions.filter((q) => String(answers[q.id] ?? '').trim() === '') : [];
+  const missing = required.filter((q) => isEmpty(answers[q.id]));
 
-  const set = (id: string, v: string | number) => setAnswers((a) => ({ ...a, [id]: v }));
+  const set = (id: string, v: Ans) => setAnswers((a) => ({ ...a, [id]: v }));
+  // 복수 선택: '진행한 적 없음'은 다른 보기와 함께 고를 수 없음
+  const toggle = (id: string, o: string) => setAnswers((a) => {
+    const cur = Array.isArray(a[id]) ? (a[id] as string[]) : [];
+    let next = cur.includes(o) ? cur.filter((x) => x !== o) : [...cur, o];
+    if (o === NONE && next.includes(NONE)) next = [NONE];
+    else next = next.filter((x) => x !== NONE);
+    return { ...a, [id]: next };
+  });
 
   // 고를 때마다 이 브라우저에 임시저장
   useEffect(() => {
@@ -96,7 +117,8 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
     }
     if (missing.length) {
       setShowMissing(true);
-      await ui.alert('미답변 문항 안내', `진단 제출을 위해서는 모든 문항에 응답해야 합니다.\n아직 답변하지 않은 문항이 있습니다. 모두 응답한 후 다시 시도해 주세요.\n(미응답 ${missing.length}개 · 첫 번째: ${session.questions.indexOf(missing[0]) + 1}번)`);
+      const first = isOneOnOne(session) ? missing[0].id.replace('q', 'Q') : `${session.questions.indexOf(missing[0]) + 1}번`;
+      await ui.alert('미답변 문항 안내', `진단 제출을 위해서는 모든 문항에 응답해야 합니다.\n아직 답변하지 않은 문항이 있습니다. 모두 응답한 후 다시 시도해 주세요.\n(미응답 ${missing.length}개 · 첫 번째: ${first})`);
       const el = qRefs.current[missing[0].id];
       el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       el?.querySelector<HTMLElement>('button, textarea')?.focus({ preventScroll: true });
@@ -126,6 +148,8 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
   if (!session) return <div className="empty">불러오는 중…</div>;
 
   const multi = session.surveyType === '다면';
+  const oo = isOneOnOne(session);
+  const shortProtect = oo ? OO_PROTECT_SHORT : PROTECT_SHORT;
 
   return (
     <>
@@ -153,18 +177,18 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
           <div className="card tight stack s8 hide-m">
             <div className="row between"><b className="small">진단 진행 상황</b><span className="small mono" style={{ color: 'var(--accent-strong)', fontWeight: 700 }}>{pct}%</span></div>
             <div className="bar"><i style={{ width: `${pct}%` }} /></div>
-            <span className="tiny faint">총 {total}개 필수 문항 · {answered}개 응답</span>
+            <span className="tiny faint">총 {total}개 필수 문항 · {answered}개 응답{oo ? ' · 서술형 2개는 선택' : ''}</span>
           </div>
 
           <div className="well stack s8 hide-m">
             <span className="label row" style={{ gap: 6 }}><Icon name="compass" className="icon sm" />진단 진행 및 핵심 안내</span>
-            <Paragraphs text={session.guidanceText || PROTECT_SHORT} />
+            <Paragraphs text={session.guidanceText || shortProtect} />
           </div>
 
           {pledged && (
             <div className="banner ok hide-m" style={{ flexDirection: 'column', gap: 6 }}>
               <span className="row" style={{ gap: 6 }}><Icon name="shield" className="icon sm" />정직한 응답 서약 완료</span>
-              <span style={{ fontWeight: 500, color: 'var(--text-2)' }}>{PROTECT_SHORT}</span>
+              <span style={{ fontWeight: 500, color: 'var(--text-2)' }}>{shortProtect}</span>
             </div>
           )}
 
@@ -179,7 +203,7 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
             </div>
           )}
           <header className="stack s16" style={{ marginBottom: 24 }}>
-            <span className="label">{multi ? '리더십 다면진단' : session.type}</span>
+            <span className="label">{oo ? 'SSI 1on1 · 익명 진단' : multi ? '리더십 다면진단' : session.type}</span>
             <h1>{session.title}</h1>
             <Paragraphs text={session.description} className="muted" />
           </header>
@@ -199,7 +223,7 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
 
           <section className="card tight stack s12" aria-labelledby="scale-h" style={{ gap: 12 }}>
             <h2 id="scale-h" style={{ fontSize: 15 }}>진단 문항 척도 안내 (6점 척도)</h2>
-            <p className="small muted">본 진단은 각 문항에 대해 다음의 6개 단계를 활용하여 실제 느껴지는 정도를 선택해 주세요.</p>
+            <p className="small muted">{oo ? '객관식 문항은 보기에서 고르고, 점수 문항(Q11~Q20)은 최근 3개월 1on1을 떠올리며 다음 6단계 중 하나를 골라 주세요.' : '본 진단은 각 문항에 대해 다음의 6개 단계를 활용하여 실제 느껴지는 정도를 선택해 주세요.'}</p>
             <div className="scale-guide">
               {[1, 2, 3, 4, 5, 6].map((n) => <div key={n}><b>{n}점</b>{SCORE_LABEL_MAP[n]}</div>)}
             </div>
@@ -209,7 +233,8 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
             {session.questions.map((q, idx) => {
               const h = headerAt(session, idx);
               const val = answers[q.id];
-              const isMissing = showMissing && String(val ?? '').trim() === '';
+              const isMissing = showMissing && !q.optional && isEmpty(val);
+              const maxLen = q.maxLength || 500;
               return (
                 <div key={q.id}>
                   {h && (
@@ -220,8 +245,8 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
                   )}
                   <section className={`q ${isMissing ? 'missing' : ''}`} ref={(el) => { qRefs.current[q.id] = el; }} aria-labelledby={`qt-${q.id}`}>
                     <div className="q-head">
-                      <span className="q-num">{String(idx + 1).padStart(2, '0')}</span>
-                      <p className="q-text" id={`qt-${q.id}`}>{personalize(q.text, multi ? target : null)}</p>
+                      <span className="q-num">{oo ? q.id.replace('q', 'Q') : String(idx + 1).padStart(2, '0')}</span>
+                      <p className="q-text" id={`qt-${q.id}`}>{personalize(q.text, multi ? target : null)}{q.optional && <span className="chip line" style={{ marginLeft: 8 }}>선택</span>}{q.type === 'multi' && <span className="chip line" style={{ marginLeft: 8 }}>복수 선택</span>}</p>
                     </div>
 
                     {q.type === 'score' && (
@@ -245,10 +270,19 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
                       </div>
                     )}
 
+                    {q.type === 'multi' && (
+                      <div className="choices" role="group" aria-labelledby={`qt-${q.id}`}>
+                        {(q.options || []).map((o) => {
+                          const on = Array.isArray(val) && val.includes(o);
+                          return <button key={o} type="button" role="checkbox" aria-checked={on} onClick={() => toggle(q.id, o)}>{on && <Icon name="check" className="icon sm" />}{o}</button>;
+                        })}
+                      </div>
+                    )}
+
                     {q.type === 'text' && (
                       <div className="textarea-wrap">
-                        <textarea aria-labelledby={`qt-${q.id}`} placeholder="자유롭게 의견을 적어주세요..." maxLength={500} value={String(val ?? '')} onChange={(e) => set(q.id, e.target.value.slice(0, 500))} aria-invalid={isMissing || undefined} />
-                        <span className={`counter ${String(val ?? '').length >= 500 ? 'warn' : ''}`}>{String(val ?? '').length} / 500자</span>
+                        <textarea aria-labelledby={`qt-${q.id}`} placeholder={oo ? '떠오르는 대로 짧게 적어 주세요. 비워 두어도 됩니다.' : '자유롭게 의견을 적어주세요...'} maxLength={maxLen} value={String(val ?? '')} onChange={(e) => set(q.id, e.target.value.slice(0, maxLen))} aria-invalid={isMissing || undefined} />
+                        <span className={`counter ${String(val ?? '').length >= maxLen ? 'warn' : ''}`}>{String(val ?? '').length} / {maxLen}자</span>
                       </div>
                     )}
                     {isMissing && <p className="q-missing">아직 응답하지 않은 문항입니다.</p>}
@@ -280,8 +314,8 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="oath-h">
             <div className="modal-h"><h2 id="oath-h">정직한 응답 서약</h2></div>
             <div className="modal-b stack s16">
-              <p className="muted">본 오피니언 진단은 임직원의 솔직하고 숨김없는 의견을 바탕으로 우리 조직의 더 나은 조직문화와 긍정적인 가치를 정립하고자 실시되는 진단입니다.</p>
-              <div className="banner info" style={{ fontWeight: 500 }}><span>{protectLong(multi)}</span></div>
+              <p className="muted">{oo ? 'SSI 1on1 진단은 1on1이 정해진 주기로 열리는지, 대화가 실제로 도움이 되는지를 팀 단위로 살펴 개선 방향을 정하기 위한 진단입니다.' : '본 오피니언 진단은 임직원의 솔직하고 숨김없는 의견을 바탕으로 우리 조직의 더 나은 조직문화와 긍정적인 가치를 정립하고자 실시되는 진단입니다.'}</p>
+              <div className="banner info" style={{ fontWeight: 500 }}><span>{oo ? OO_PROTECT_LONG : protectLong(multi)}</span></div>
               <label className={`pledge ${pledged ? 'on' : ''}`}>
                 <input type="checkbox" checked={pledged} onChange={(e) => setPledged(e.target.checked)} />
                 <span>{PLEDGE} 서약합니다.</span>

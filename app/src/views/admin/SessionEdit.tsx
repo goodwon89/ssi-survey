@@ -2,6 +2,7 @@ import { useState, type ChangeEvent } from 'react';
 import { api, ApiError } from '../../api';
 import { downloadQuestionTemplate, parseQuestions } from '../../excel';
 import { CULTURE_HEADERS, LEADERSHIP_HEADERS, PRESETS } from '../../seed';
+import { isOneOnOne, OO_PRESET } from '../../oneonone';
 import type { SectionHeader, SurveySession } from '../../types';
 import { Icon, useUI } from '../../ui';
 
@@ -27,6 +28,7 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
   const exists = !!initial.createdAt && sessions.some((x) => x.id === initial.id);
   const up = (p: Partial<SurveySession>) => setS((v) => ({ ...v, ...p }));
   const flash = (m: string) => { setPresetMsg(m); window.setTimeout(() => setPresetMsg(''), 5000); };
+  const oo = isOneOnOne(s);
 
   const loadDefault = async (kind: '조직문화' | '리더십') => {
     if (s.questions.length) {
@@ -112,7 +114,7 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
             </div>
             <span className="help">{exists ? '저장된 진단은 키를 바꿀 수 없습니다.' : '대상자 명단을 올릴 때 이 키로 진단을 고릅니다. 영문·숫자로, 짧고 겹치지 않게 정해 주세요. (예: C2027)'}</span>
           </div>
-          <div className="field">
+          {!oo && <><div className="field">
             <label htmlFor="stype">진단 분류</label>
             <input id="stype" type="text" value={s.type} onChange={(e) => up({ type: e.target.value })} placeholder="예: 조직문화, 리더십 등" />
           </div>
@@ -122,7 +124,7 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
               <option value="일반">일반진단 (본인 대상)</option>
               <option value="다면">다면진단 (피진단자 배정 방식)</option>
             </select>
-          </div>
+          </div></>}
           <div className="field" style={{ gridColumn: '1 / -1' }}>
             <label htmlFor="stitle">진단 제목</label>
             <input id="stitle" type="text" value={s.title} onChange={(e) => up({ title: e.target.value })} placeholder="진단 제목을 입력하세요" />
@@ -146,6 +148,30 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
         </div>
       </section>
 
+      {oo && (
+        <section className="card admin-section stack s16">
+          <div className="row between">
+            <div className="stack s8">
+              <h2>SSI 1on1 문항 ({s.questions.length})</h2>
+              <p className="small faint">「1on1 운영 현황 분석 및 문화 정착 방안」(인재경영실, 2026.05) 별첨 문항 그대로입니다. Q1~Q3·Q5(그룹사·소속·직위·근속)는 명단 값으로 채워 묻지 않습니다. 점수 산출과 팀 유형 분류가 문항 번호에 묶여 있어 여기서는 바꿀 수 없습니다.</p>
+            </div>
+            <button className="btn sm line" onClick={() => { up({ questions: [...OO_PRESET.questions], sectionHeaders: [...(OO_PRESET.sectionHeaders || [])] }); ui.toast('기본 문항을 다시 불러왔습니다. [진단 저장하기]를 눌러 반영해 주세요.'); }}>기본 문항 다시 불러오기</button>
+          </div>
+          <div className="scroll-box stack s8">
+            {s.questions.map((q) => (
+              <div className="q-mini" key={q.id}>
+                <span className="n">{q.id.replace('q', 'Q')}</span>
+                <div style={{ minWidth: 0 }}>
+                  <p>{q.text}</p>
+                  <div className="row" style={{ marginTop: 4, gap: 4 }}><span className="chip">{q.area}</span>{q.type !== 'score' && q.options && <span className="chip line">{q.type === 'multi' ? '복수 선택' : '객관식'} · {q.options.join(' / ')}</span>}{q.optional && <span className="chip line">선택</span>}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!oo && <>
       <section className="card admin-section">
         <div className="row between">
           <h2>진단 문항 업로드</h2>
@@ -264,6 +290,7 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
           </div>
         </div>
       </section>
+      </>}
 
       <div className="btns" style={{ justifyContent: 'center', padding: '16px 0 32px' }}>
         <button className="btn line" onClick={onBack}>취소</button>

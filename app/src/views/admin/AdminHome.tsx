@@ -2,7 +2,7 @@ import { useMemo, useState, type ChangeEvent } from 'react';
 import { api, ApiError } from '../../api';
 import { downloadEmployeeTemplate, parseAssignments, MULTI_RULE, type UploadPreview } from '../../excel';
 import * as XLSX from 'xlsx';
-import { GROUP_COMPANIES, type Assignment, type SurveySession } from '../../types';
+import { GROUP_COMPANIES, moduleOf, type Assignment, type Module, type SurveySession } from '../../types';
 import { Icon, fmtDay, useUI } from '../../ui';
 
 interface Props {
@@ -13,22 +13,24 @@ interface Props {
   onEdit: (s: SurveySession) => void;
   onNew: () => void;
   onResults: (s: SurveySession) => void;
-  onResetAll: () => void;
   onAnalysis: () => void;
+  module: Module;
 }
 
-export default function AdminHome({ sessions, assignments, setSessions, setAssignments, onEdit, onNew, onResults, onResetAll, onAnalysis }: Props) {
+export default function AdminHome({ sessions, assignments, setSessions, setAssignments, onEdit, onNew, onResults, onAnalysis, module }: Props) {
   const ui = useUI();
   const [uploadSessionId, setUploadSessionId] = useState('');
   const [manual, setManual] = useState(false);
   const [manualId, setManualId] = useState('');
   const [filter, setFilter] = useState('all');
   const [busy, setBusy] = useState(false);
-  const [resetId, setResetId] = useState('');
+  const oo = module === '1on1';
+  const mine = useMemo(() => sessions.filter((s) => moduleOf(s) === module), [sessions, module]);
+  const mineIds = useMemo(() => new Set(mine.map((s) => s.id)), [mine]);
   const [preview, setPreview] = useState<(UploadPreview & { key: string; file: string }) | null>(null);
 
   const targetKey = manual ? manualId.trim() : uploadSessionId;
-  const filtered = useMemo(() => assignments.filter((a) => filter === 'all' || (filter === '__none__' ? !a.sessionId : a.sessionId === filter)), [assignments, filter]);
+  const filtered = useMemo(() => assignments.filter((a) => (filter === 'all' ? mineIds.has(a.sessionId || '') : filter === '__none__' ? !a.sessionId : a.sessionId === filter)), [assignments, filter, mineIds]);
 
   const removeSession = async (s: SurveySession) => {
     const ok = await ui.confirm({
@@ -73,45 +75,36 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
     XLSX.writeFile(wb, `${preview.key}_다면기준미달_배정.xlsx`);
   };
 
-  const resetPw = async () => {
-    const id = resetId.trim().toUpperCase();
-    if (!id) return;
-    const ok = await ui.confirm({ title: '비밀번호 초기화', message: `사번 ${id}의 비밀번호를 지웁니다.\n해당 임직원은 다음 로그인 때 생년월일 6자리로 들어와 비밀번호를 다시 정합니다.`, confirmText: '초기화', cancelText: '취소' });
-    if (!ok) return;
-    try { await api.resetPassword(id); ui.toast(`${id} 비밀번호를 초기화했습니다.`); setResetId(''); }
-    catch (e) { ui.alert('초기화 실패', (e as Error).message); }
-  };
-
   return (
     <>
       <section className="card admin-section">
         <div className="row between">
-          <h2>진단 세션 관리</h2>
+          <h2>{oo ? '1on1 진단 회차' : '진단 세션 관리'}</h2>
           <div className="btns">
-            <button className="btn sm line" onClick={onAnalysis}><Icon name="chart" className="icon sm" />진단 분석</button>
-            <button className="btn sm" onClick={onNew}>+ 신규 진단 생성</button>
+            <button className="btn sm line" onClick={onAnalysis}><Icon name="chart" className="icon sm" />{oo ? '1on1 분석' : '진단 분석'}</button>
+            <button className="btn sm" onClick={onNew}>{oo ? '+ 새 회차 만들기' : '+ 신규 진단 생성'}</button>
           </div>
         </div>
         <div className="list">
-          {sessions.map((s) => (
+          {mine.map((s) => (
             <div className="list-item" key={s.id}>
               <div className="grow stack s8">
                 <div className="row">
                   <span className="chip line mono">진단 키 {s.id}</span>
-                  <span className="chip acc">{s.type}</span>
-                  <span className="chip">{s.surveyType === '다면' ? '다면진단' : '일반진단'}</span>
+                  <span className="chip acc">{oo ? 'SSI 1on1' : s.type}</span>
+                  {!oo && <span className="chip">{s.surveyType === '다면' ? '다면진단' : '일반진단'}</span>}
                   <span className="small faint mono">{fmtDay(s.startDate)} ~ {fmtDay(s.endDate)}</span>
                 </div>
                 <b>{s.title}</b>
               </div>
               <div className="btns">
                 <button className="btn sm sec2" onClick={() => onResults(s)}>참여 현황</button>
-                <button className="btn sm line" onClick={() => onEdit(s)}>수정 / 문항관리</button>
+                <button className="btn sm line" onClick={() => onEdit(s)}>{oo ? '기간·안내 수정' : '수정 / 문항관리'}</button>
                 <button className="btn sm ghost" style={{ color: 'var(--bad)' }} onClick={() => removeSession(s)}>삭제</button>
               </div>
             </div>
           ))}
-          {sessions.length === 0 && <div className="empty">등록된 진단이 없습니다.</div>}
+          {mine.length === 0 && <div className="empty">{oo ? '아직 1on1 진단 회차가 없습니다. [+ 새 회차 만들기]로 시작해 주세요. (매년 3월 운영 권장)' : '등록된 진단이 없습니다.'}</div>}
         </div>
       </section>
 
@@ -124,6 +117,12 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
         <div className="grid g2" style={{ gap: 24 }}>
           <div className="stack s16">
             <p>엑셀 파일을 통해 진단 배정 명단을 대량 업로드할 수 있습니다.</p>
+            {oo && (
+              <div className="banner warn" style={{ flexDirection: 'column', gap: 4 }}>
+                <b>1on1 진단 명단 유의사항</b>
+                <span style={{ fontWeight: 500 }}>대상은 성과관리를 진행하는 그룹사 전 구성원입니다. [진단 구분]은 '일반'으로 둡니다. 응답에는 사번·이름 대신 명단의 <b>그룹사·본부(실)·팀·직위·직책</b>과 <b>입사일로 계산한 근속 구간</b>만 남으므로, 이 열을 정확히 채워 주세요. 팀이 비어 있으면 본부 단위로 묶입니다.</span>
+              </div>
+            )}
             <div className="banner info" style={{ flexDirection: 'column', gap: 4 }}>
               <b>최근 업데이트된 파일 형식 (총 17개 열 필수)</b>
               <span style={{ fontWeight: 500 }}>그룹사명 | 사번 | 이름 | 본부(실) | 팀 | 직위 | 직책 | 입사일 | 직군 | 한국나이 | 성별 | 고용형태 | <u>생년월일</u> | <u>진단 구분</u> | <u>피진단자와의 관계</u> | <u>피진단자 성명</u> | <u>피진단자 사번</u></span>
@@ -154,7 +153,7 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
                   else { setManual(false); setUploadSessionId(e.target.value); }
                 }}>
                   <option value="">진단을 선택해 주세요</option>
-                  {sessions.map((s) => <option key={s.id} value={s.id}>[{s.id}] {s.title} ({s.surveyType})</option>)}
+                  {mine.map((s) => <option key={s.id} value={s.id}>[{s.id}] {s.title} ({oo ? '1on1' : s.surveyType})</option>)}
                   <option value="__manual__">진단 키 직접 입력</option>
                 </select>
               </div>
@@ -250,9 +249,9 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
             <div className="field">
               <label htmlFor="flt" className="small">진단별 보기</label>
               <select id="flt" value={filter} onChange={(e) => setFilter(e.target.value)}>
-                <option value="all">전체 기등록 대상자 보기</option>
+                <option value="all">{oo ? '1on1 회차 전체' : 'Group Survey 전체'}</option>
                 <option value="__none__">진단 키 없음</option>
-                {sessions.map((s) => <option key={s.id} value={s.id}>[{s.id}] {s.title} ({s.surveyType})</option>)}
+                {mine.map((s) => <option key={s.id} value={s.id}>[{s.id}] {s.title} ({oo ? '1on1' : s.surveyType})</option>)}
               </select>
             </div>
             <div className="scroll-box list">
@@ -276,24 +275,6 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
         </div>
       </section>
 
-      <section className="card admin-section">
-        <div className="row between"><h2>계정 · 설정</h2></div>
-        <h3 style={{ marginBottom: 8 }}>임직원 비밀번호 초기화</h3>
-        <div className="row" style={{ alignItems: 'flex-end', gap: 12 }}>
-          <div className="field" style={{ flex: '1 1 220px', maxWidth: 320 }}>
-            <label htmlFor="rst">사번</label>
-            <span className="help">비밀번호를 잊은 임직원은 초기화 후 생년월일로 다시 로그인합니다.</span>
-            <input id="rst" type="text" value={resetId} onChange={(e) => setResetId(e.target.value)} placeholder="예: 2027001" />
-          </div>
-          <button className="btn line" onClick={resetPw} disabled={!resetId.trim()}><Icon name="key" className="icon sm" />비밀번호 초기화</button>
-        </div>
-        <div className="divider" style={{ margin: '24px 0' }} />
-        <div className="stack s8">
-          <h3 style={{ color: 'var(--bad)' }}>위험 작업</h3>
-          <p className="small muted">모든 진단 세션, 대상자 명단, 제출 결과, 임직원 비밀번호를 지웁니다. 되돌릴 수 없으니 먼저 결과 엑셀을 내려받아 두세요.</p>
-          <div><button className="btn sm danger" onClick={onResetAll}>전체 초기화</button></div>
-        </div>
-      </section>
     </>
   );
 }

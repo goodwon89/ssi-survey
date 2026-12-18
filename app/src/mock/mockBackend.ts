@@ -3,8 +3,10 @@ import code from '../../../apps-script/Code.gs?raw';
 import { createGasRuntime, type Store } from './gasShim';
 import { PRESETS } from '../seed';
 import { analysisDemoRows, DEMO_SESSIONS } from './analysisDemo';
+import { OO_PRESET } from '../oneonone';
+import { ooDemoRoster, ooDemoRows } from './ooDemo';
 
-const KEY = 'v2v-preview-store-v2';
+const KEY = 'ssi-survey-preview-store-v3';
 export const PREVIEW_ADMIN_PASSWORD = 'preview2027';
 
 function kstDate(offsetDays: number) {
@@ -30,7 +32,8 @@ if (!store.sheets.length) seed();
 function seed() {
   gas.setup();
   const salt = 'preview-salt';
-  gas.sheet_('admins').appendRow(['ssiadmin', salt, gas.hashSecret_(PREVIEW_ADMIN_PASSWORD, salt), '0', '']);
+  gas.sheet_('admins').appendRow(['ssiadmin', salt, gas.hashSecret_(PREVIEW_ADMIN_PASSWORD, salt), '0', '', 'admin', '', '']);
+  gas.sheet_('admins').appendRow(['hr_ssi', salt, gas.hashSecret_(PREVIEW_ADMIN_PASSWORD, salt), '0', '', 'company', '상상인', new Date().toISOString()]);
 
   const start = kstDate(-3);
   const end = kstDate(30);
@@ -69,6 +72,19 @@ function seed() {
     const p = PRESETS[d.preset];
     gas.sheet_('sessions').appendRow([d.id, d.title, p.description, p.guidanceText, p.type, p.surveyType, d.start, d.end, new Date().toISOString(), JSON.stringify(p.questions), JSON.stringify(p.sectionHeaders)]);
   }
+  // SSI 1on1 예시: 이번 회차(진행 중) + 지난 회차(연도 비교용) — 가상 조직·응답
+  const oo = (id: string, title: string, st: string, en: string) => gas.sheet_('sessions').appendRow([id, title, OO_PRESET.description, OO_PRESET.guidanceText, OO_PRESET.type, OO_PRESET.surveyType, st, en, new Date().toISOString(), JSON.stringify(OO_PRESET.questions), JSON.stringify(OO_PRESET.sectionHeaders)]);
+  oo('O2027', '2027 SSI 1on1 진단', kstDate(-5), kstDate(8));
+  oo('O2026D', '2026 SSI 1on1 진단 (예시)', '2026-03-02', '2026-03-15');
+  const roster = ooDemoRoster();
+  [hong, kim, lee].forEach((r) => sh.appendRow(cols.map((c) => (c === 'sessionId' ? 'O2027' : c === '진단 구분' ? '일반' : (r as Record<string, string>)[c] ?? ''))));
+  roster.forEach((r) => sh.appendRow(cols.map((c) => (c === 'sessionId' ? 'O2027' : c === '진단 구분' ? '일반' : c === '생년월일' ? '900101' : (r as Record<string, string>)[c] ?? ''))));
+  const cur = ooDemoRows('O2027', kstDate(-2), 27, 0.15, 0.78);
+  const oos = gas.sheet_('oneonone');
+  [...cur, ...ooDemoRows('O2026D', '2026-03-10', 26, -0.15)].forEach((r) => oos.appendRow(r));
+  roster.slice().sort((a, b) => ((a.사번.charCodeAt(5) * 7) % 11) - ((b.사번.charCodeAt(5) * 7) % 11)).slice(0, cur.length)
+    .forEach((r) => gas.sheet_('participation').appendRow(['O2027', r.사번, kstDate(-2)]));
+
   const rs = gas.sheet_('results');
   [...analysisDemoRows(2026, 'C2026D', 'L2026D', 0.1), ...analysisDemoRows(2025, 'C2025D', 'L2025D')].forEach((r) => rs.appendRow(r));
   save();

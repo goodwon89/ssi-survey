@@ -1,5 +1,6 @@
 /**
- * Voice to Value — 상상인그룹 진단 플랫폼 API (Google Apps Script 웹 앱)
+ * SSI Survey — 상상인그룹 진단 플랫폼 API (Google Apps Script 웹 앱)
+ *   기능: Group Survey(조직문화·리더십 진단), SSI 1on1(1on1 운영 진단)
  *
  * 시트 탭(최초 setup() 실행 시 자동 생성)
  *   sessions     진단 세션(문항·소배너는 JSON 열)
@@ -8,6 +9,8 @@
  *   results      제출 결과(응답은 JSON 열)
  *   admins       관리자 계정(솔트+해시)
  *   log          관리자 작업 기록
+ *   oneonone     SSI 1on1 응답 — 사번·이름 없이 소속·직위만(응답과 사람을 잇지 않음)
+ *   participation SSI 1on1 참여 기록 — 누가 냈는지만(응답 내용 없음)
  *
  * 보안 원칙
  *   - 응답 결과는 관리자 토큰으로만 조회됩니다. 임직원에게는 '제출 여부'만 돌려줍니다.
@@ -27,10 +30,15 @@ const SHEETS = {
   assignments: ['sessionId', '사번', '이름', '그룹사명', '본부(실)', '팀', '직위', '직책', '입사일', '직군', '한국나이', '성별', '고용형태', '생년월일', '진단 구분', '피진단자와의 관계', '피진단자 성명', '피진단자 사번'],
   accounts: ['사번', 'salt', 'hash', 'updatedAt', 'failCount', 'lockedUntil'],
   results: ['resultId', 'timestamp', 'sessionId', 'empId', 'name', 'targetEmpId', 'targetEmpName', 'relation', 'employeeInfo', 'answers', 'startedAt'],
-  admins: ['adminId', 'salt', 'hash', 'failCount', 'lockedUntil'],
+  admins: ['adminId', 'salt', 'hash', 'failCount', 'lockedUntil', 'role', 'company', 'createdAt'],
   log: ['timestamp', 'actor', 'action', 'detail'],
   snapshots: ['id', 'createdAt', 'adminId', 'label', 'part', 'data'],
+  oneonone: ['responseId', 'date', 'sessionId', '그룹사명', '본부(실)', '팀', '직위', '직책', '직책자', '근속', 'answers'],
+  participation: ['sessionId', '사번', 'date'],
 };
+const OO_TYPE_ = '1on1';
+const MAIN_ADMINS_ = ['ssiadmin', 'hr_master'];
+const MANAGER_KW_ = ['대표', 'CEO', '임원', '본부장', '실장', '팀장', '지점장', '센터장', '부문장'];
 
 /* =========================================================
  * 1. 최초 설정 — 편집기에서 한 번 실행
@@ -59,7 +67,7 @@ function setup() {
 /** 스프레드시트 상단에 '진단 플랫폼' 메뉴를 만듭니다. */
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('진단 플랫폼')
+    .createMenu('SSI Survey')
     .addItem('관리자 비밀번호 설정', 'promptAdminPassword')
     .addItem('시트 초기 설정(setup)', 'setup')
     .addToUi();
@@ -98,7 +106,7 @@ function saveAdmin_(adminId, password) {
  * ========================================================= */
 
 function doGet() {
-  return json_({ ok: true, service: 'voice-to-value', time: now_() });
+  return json_({ ok: true, service: 'ssi-survey', time: now_() });
 }
 
 function doPost(e) {
@@ -133,6 +141,14 @@ const ROUTES = {
   logout: function (req) { CacheService.getScriptCache().remove('t_' + req.token); return true; },
   // 관리자
   adminLoad: function (req) { auth_(req, 'admin'); return { sessions: listSessions_(), assignments: readAll_('assignments') }; },
+  hubStats: function (req) { auth_(req, 'admin'); return hubStats_(); },
+  oneOnOneResults: function (req) { const a = auth_(req, 'admin'); log_(a.adminId, 'oneOnOneResults', req.sessionId); return oneOnOneRows_(req.sessionId); },
+  listCompanyAdmins: function (req) { auth_(req, 'admin'); return listCompanyAdmins_(); },
+  saveCompanyAdmin: function (req) { return saveCompanyAdmin_(auth_(req, 'admin'), req); },
+  deleteCompanyAdmin: function (req) { return deleteCompanyAdmin_(auth_(req, 'admin'), req.adminId); },
+  // 그룹사 담당자(자사 응답률만)
+  companyLoad: function (req) { return companyLoad_(auth_(req, 'company')); },
+  companySubmissions: function (req) { return companySubmissions_(auth_(req, 'company'), req.sessionId); },
   saveSession: function (req) { return saveSession_(auth_(req, 'admin'), req.session); },
   deleteSession: function (req) { return deleteSession_(auth_(req, 'admin'), req.sessionId); },
   uploadAssignments: function (req) { return uploadAssignments_(auth_(req, 'admin'), req.sessionId, req.rows); },
@@ -159,8 +175,8 @@ function login_(req) {
   const secret = str_(req.secret);
   if (!empIdRaw || !secret) throw userError_('사번과 비밀번호(또는 생년월일)를 입력해 주세요.');
 
-  // 관리자
-  if (['ssiadmin', 'hr_master'].indexOf(empIdRaw.toLowerCase()) >= 0) {
+  // 관리자(인재경영실) · 그룹사 담당자(hr_로 시작)
+  if (MAIN_ADMINS_.indexOf(empIdRaw.toLowerCase()) >= 0 || /^hr_[a-z0-9_]{2,30}$/.test(empIdRaw.toLowerCase())) {
     const adminId = empIdRaw.toLowerCase();
     const rows = readAll_('admins');
     const idx = rows.findIndex(function (r) { return r.adminId === adminId; });
@@ -173,6 +189,9 @@ function login_(req) {
     }
     clearFail_('admins', idx);
     log_(adminId, 'login', '');
+    if (a.role === 'company' && MAIN_ADMINS_.indexOf(adminId) < 0) {
+      return { status: 'ok', role: 'company', adminId: adminId, company: a.company, token: issueToken_({ role: 'company', adminId: adminId, company: a.company }) };
+    }
     return { status: 'ok', role: 'admin', adminId: adminId, token: issueToken_({ role: 'admin', adminId: adminId }) };
   }
 
@@ -259,6 +278,8 @@ function dashboard_(user) {
   const today = today_();
   const mine = readAll_('assignments').filter(function (r) { return normId_(r['사번']) === user.empId; });
   const subs = readAll_('results').filter(function (r) { return r.empId === user.empId; });
+  ensureSheet_('participation');
+  const joined = readAll_('participation').filter(function (r) { return normId_(r['사번']) === user.empId; }).map(function (r) { return r.sessionId; });
   return listSessions_()
     .filter(function (s) { return s.startDate <= today && s.endDate >= today; })
     .map(function (s) {
@@ -277,6 +298,7 @@ function dashboard_(user) {
         });
         return targets.length ? { session: meta, targets: targets } : null;
       }
+      if (s.type === OO_TYPE_) return { session: meta, general: { submitted: joined.indexOf(s.id) >= 0 } };
       return { session: meta, general: { submitted: subs.some(function (x) { return x.sessionId === s.id && !x.targetEmpId; }) } };
     })
     .filter(Boolean);
@@ -292,8 +314,82 @@ function getSessionForUser_(user, sessionId) {
   return s;
 }
 
+/** 문항 검사 — 미응답 자동 채움 없음. 선택 문항(optional)만 비워 둘 수 있음 */
+function cleanAnswers_(s, answers) {
+  const clean = {};
+  for (let i = 0; i < s.questions.length; i++) {
+    const q = s.questions[i];
+    const v = answers[q.id];
+    const empty = v === undefined || v === null || (Array.isArray(v) ? !v.length : String(v).trim() === '');
+    if (empty) {
+      if (q.optional) continue;
+      throw userError_('진단 제출을 위해서는 모든 문항에 응답해야 합니다.\n아직 답변하지 않은 문항이 있습니다. 모두 응답한 후 다시 시도해 주세요.');
+    }
+    if (q.type === 'score') {
+      const n = Number(v);
+      if (!(n >= 1 && n <= 6 && Math.floor(n) === n)) throw userError_('점수 응답 값이 올바르지 않습니다.');
+      clean[q.id] = n;
+    } else if (q.type === 'choice') {
+      if ((q.options || []).indexOf(String(v)) < 0) throw userError_('선택형 응답 값이 올바르지 않습니다.');
+      clean[q.id] = String(v);
+    } else if (q.type === 'multi') {
+      const arr = (Array.isArray(v) ? v : [v]).map(String);
+      if (arr.some(function (x) { return (q.options || []).indexOf(x) < 0; })) throw userError_('선택형 응답 값이 올바르지 않습니다.');
+      clean[q.id] = arr.filter(function (x, k) { return arr.indexOf(x) === k; });
+    } else {
+      clean[q.id] = String(v).slice(0, Number(q.maxLength) || 500);
+    }
+  }
+  return clean;
+}
+
+function isManager_(title) {
+  const t = str_(title);
+  return MANAGER_KW_.some(function (k) { return t.indexOf(k) >= 0; });
+}
+
+/** 입사일 → 근속 구간(Q5를 묻지 않고 명단으로 계산) */
+function tenureBand_(hire) {
+  const m = str_(hire).match(/(\d{4})[-./]?(\d{1,2})[-./]?(\d{1,2})?/);
+  if (!m) return '미기재';
+  const y = (Date.now() - new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3] || 1)).getTime()) / (365.25 * 86400000);
+  if (!(y >= 0)) return '미기재';
+  return y < 1 ? '1년 미만' : y < 3 ? '1~3년' : y < 5 ? '3~5년' : y < 10 ? '5~10년' : '10년 이상';
+}
+
+/**
+ * SSI 1on1 제출 — 1on1 방안 p.4 '완전 익명' 반영.
+ * 응답(oneonone)에는 사번·이름 없이 소속·직위·직책·근속 구간만, 참여 기록(participation)에는 사번만 남긴다.
+ * 두 시트 모두 날짜만 기록하고, 응답 행은 임의 위치에 넣어 행 순서로도 연결되지 않게 한다.
+ */
+function submitOneOnOne_(user, s, req) {
+  const row = readAll_('assignments').filter(function (r) { return r.sessionId === s.id && normId_(r['사번']) === user.empId; })[0];
+  if (!row) throw userError_('본 진단의 진단 대상자(배정)가 아닙니다.');
+  const clean = cleanAnswers_(s, req.answers || {});
+  const date = today_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    ensureSheet_('oneonone'); ensureSheet_('participation');
+    const done = readAll_('participation').some(function (r) { return r.sessionId === s.id && normId_(r['사번']) === user.empId; });
+    if (done) throw userError_('이미 제출이 완료된 진단입니다.');
+    const vals = [Utilities.getUuid(), date, s.id, str_(row['그룹사명']), str_(row['본부(실)']), str_(row['팀']), str_(row['직위']), str_(row['직책']),
+      isManager_(row['직책']) ? 'Y' : 'N', tenureBand_(row['입사일']), JSON.stringify(clean)];
+    const sh = sheet_('oneonone');
+    const last = sh.getLastRow();
+    const at = last <= 1 ? 2 : 2 + Math.floor(Math.random() * last);
+    if (at > last) sh.appendRow(vals);
+    else { sh.insertRowBefore(at); sh.getRange(at, 1, 1, vals.length).setNumberFormat('@').setValues([vals]); }
+    sheet_('participation').appendRow([s.id, user.empId, date]);
+  } finally {
+    lock.releaseLock();
+  }
+  return { submitted: true };
+}
+
 function submit_(user, req) {
   const s = getSessionForUser_(user, req.sessionId);
+  if (s.type === OO_TYPE_) return submitOneOnOne_(user, s, req);
   const answers = req.answers || {};
   const isMulti = s.surveyType === '다면';
   const targetEmpId = isMulti ? normId_(req.targetEmpId) : '';
@@ -307,24 +403,7 @@ function submit_(user, req) {
   if (!row) throw userError_('본 진단의 진단 대상자(배정)가 아닙니다.');
 
   // 문항 검증 — 미응답 자동 채움 없음
-  const clean = {};
-  for (let i = 0; i < s.questions.length; i++) {
-    const q = s.questions[i];
-    const v = answers[q.id];
-    if (v === undefined || v === null || String(v).trim() === '') {
-      throw userError_('진단 제출을 위해서는 모든 문항에 응답해야 합니다.\n아직 답변하지 않은 문항이 있습니다. 모두 응답한 후 다시 시도해 주세요.');
-    }
-    if (q.type === 'score') {
-      const n = Number(v);
-      if (!(n >= 1 && n <= 6 && Math.floor(n) === n)) throw userError_('점수 응답 값이 올바르지 않습니다.');
-      clean[q.id] = n;
-    } else if (q.type === 'choice') {
-      if ((q.options || []).indexOf(String(v)) < 0) throw userError_('선택형 응답 값이 올바르지 않습니다.');
-      clean[q.id] = String(v);
-    } else {
-      clean[q.id] = String(v).slice(0, 500);
-    }
-  }
+  const clean = cleanAnswers_(s, answers);
 
   const resultId = isMulti ? [s.id, user.empId, targetEmpId, relation].join('_') : [s.id, user.empId].join('_');
   const info = {};
@@ -438,6 +517,11 @@ function deleteAssignment_(admin, req) {
 }
 
 function submissions_(sessionId) {
+  const s = findSession_(sessionId);
+  if (s && s.type === OO_TYPE_) {
+    ensureSheet_('participation');
+    return readAll_('participation').filter(function (r) { return r.sessionId === sessionId; }).map(function (r) { return { empId: normId_(r['사번']), timestamp: r.date }; });
+  }
   return readAll_('results')
     .filter(function (r) { return r.sessionId === sessionId; })
     .map(function (r) { return { empId: r.empId, targetEmpId: r.targetEmpId || undefined, relation: r.relation || undefined, timestamp: r.timestamp }; });
@@ -571,6 +655,110 @@ function deleteSnapshot_(admin, id) {
   return listSnapshots_();
 }
 
+/* ---------- SSI 1on1 · 허브 · 그룹사 담당자 ---------- */
+function ensureSheet_(name) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    sh.getRange(1, 1, 1, SHEETS[name].length).setValues([SHEETS[name]]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, sh.getMaxRows(), SHEETS[name].length).setNumberFormat('@'); // 사번 앞자리 0 보존
+  }
+  return sh;
+}
+
+/** 1on1 응답(사번 없음). 화면에서 5명 이상 단위로만 묶어 보여 준다 */
+function oneOnOneRows_(sessionId) {
+  ensureSheet_('oneonone');
+  return readAll_('oneonone').filter(function (r) { return r.sessionId === sessionId; }).map(function (r) {
+    return { date: r.date, 그룹사명: r['그룹사명'], '본부(실)': r['본부(실)'], 팀: r['팀'], 직위: r['직위'], 직책: r['직책'], 직책자: r['직책자'], 근속: r['근속'], answers: parse_(r.answers, {}) };
+  });
+}
+
+/** 허브 첫 화면: 진단별 대상 인원(또는 배정 건수)·응답 수 */
+function hubStats_() {
+  ensureSheet_('participation');
+  const asg = readAll_('assignments'), res = readAll_('results'), par = readAll_('participation');
+  return listSessions_().map(function (s) {
+    const rows = asg.filter(function (r) { return r.sessionId === s.id; });
+    let assigned, done;
+    if (s.type === OO_TYPE_) {
+      const ids = {}; rows.forEach(function (r) { ids[normId_(r['사번'])] = 1; });
+      assigned = Object.keys(ids).length;
+      done = par.filter(function (r) { return r.sessionId === s.id; }).length;
+    } else if (s.surveyType === '다면') {
+      assigned = rows.filter(function (r) { return r['진단 구분'] === '다면'; }).length;
+      done = res.filter(function (r) { return r.sessionId === s.id; }).length;
+    } else {
+      const ids2 = {}; rows.forEach(function (r) { ids2[normId_(r['사번'])] = 1; });
+      assigned = Object.keys(ids2).length;
+      done = res.filter(function (r) { return r.sessionId === s.id; }).length;
+    }
+    return { sessionId: s.id, assigned: assigned, done: done };
+  });
+}
+
+function listCompanyAdmins_() {
+  return readAll_('admins').filter(function (r) { return r.role === 'company'; }).map(function (r) { return { adminId: r.adminId, company: r.company, createdAt: r.createdAt }; });
+}
+
+/** 그룹사 담당자 계정 만들기·비밀번호 바꾸기(인재경영실 관리자만). ID는 hr_로 시작 */
+function saveCompanyAdmin_(admin, req) {
+  const id = str_(req.adminId).toLowerCase();
+  if (!/^hr_[a-z0-9_]{2,30}$/.test(id) || MAIN_ADMINS_.indexOf(id) >= 0) throw userError_('담당자 ID는 hr_로 시작하는 영문 소문자·숫자로 정해 주세요. (예: hr_ssi)');
+  const company = str_(req.company);
+  if (!company) throw userError_('그룹사를 골라 주세요.');
+  const pw = String(req.password || '');
+  if (pw.length < 10 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) throw userError_('비밀번호는 영문·숫자를 섞어 10자 이상으로 정해 주세요.');
+  const salt = Utilities.getUuid();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    ensureHeader_('admins');
+    const rows = readAll_('admins');
+    const idx = rows.findIndex(function (r) { return r.adminId === id; });
+    const row = [id, salt, hashSecret_(pw, salt), '0', '', 'company', company, idx >= 0 ? rows[idx].createdAt || now_() : now_()];
+    const sh = sheet_('admins');
+    if (idx >= 0) sh.getRange(idx + 2, 1, 1, row.length).setValues([row]);
+    else sh.appendRow(row);
+  } finally {
+    lock.releaseLock();
+  }
+  log_(admin.adminId, 'saveCompanyAdmin', id + ' / ' + company);
+  return listCompanyAdmins_();
+}
+
+function deleteCompanyAdmin_(admin, adminId) {
+  const id = str_(adminId).toLowerCase();
+  if (MAIN_ADMINS_.indexOf(id) >= 0) throw userError_('인재경영실 관리자 계정은 지울 수 없습니다.');
+  const rows = readAll_('admins');
+  const idx = rows.findIndex(function (r) { return r.adminId === id && r.role === 'company'; });
+  if (idx < 0) throw userError_('해당 담당자 계정을 찾을 수 없습니다.');
+  sheet_('admins').deleteRow(idx + 2);
+  log_(admin.adminId, 'deleteCompanyAdmin', id);
+  return listCompanyAdmins_();
+}
+
+/** 그룹사 담당자: 진행 기간 정보와 자사 명단(생년월일 제외)만 */
+function companyLoad_(c) {
+  const mine = readAll_('assignments').filter(function (r) { return r['그룹사명'] === c.company; }).map(function (r) {
+    const o = {}; Object.keys(r).forEach(function (k) { if (k !== '생년월일') o[k] = r[k]; }); return o;
+  });
+  const ids = {}; mine.forEach(function (r) { ids[r.sessionId] = 1; });
+  return {
+    company: c.company,
+    sessions: listSessions_().filter(function (s) { return ids[s.id]; }).map(sessionMeta_),
+    assignments: mine,
+  };
+}
+
+function companySubmissions_(c, sessionId) {
+  const mine = {};
+  readAll_('assignments').forEach(function (r) { if (r.sessionId === sessionId && r['그룹사명'] === c.company) mine[normId_(r['사번'])] = 1; });
+  return submissions_(sessionId).filter(function (x) { return mine[x.empId]; });
+}
+
 function deleteResult_(admin, req) {
   const id = req.targetEmpId
     ? [req.sessionId, normId_(req.empId), normId_(req.targetEmpId), req.relation].join('_')
@@ -585,7 +773,8 @@ function deleteResult_(admin, req) {
 function resetAll_(admin, confirmText) {
   if (confirmText !== '전체 초기화') throw userError_("확인 문구 '전체 초기화'를 정확히 입력해 주세요.");
   snapSheet_();
-  ['sessions', 'assignments', 'results', 'accounts', 'snapshots'].forEach(function (n) {
+  ensureSheet_('oneonone'); ensureSheet_('participation');
+  ['sessions', 'assignments', 'results', 'accounts', 'snapshots', 'oneonone', 'participation'].forEach(function (n) {
     const sh = sheet_(n);
     if (sh.getLastRow() > 1) sh.deleteRows(2, sh.getLastRow() - 1);
   });

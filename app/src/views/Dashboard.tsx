@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { DashboardItem } from '../types';
+import { isOneOnOne } from '../oneonone';
 import { Icon, Paragraphs, dday, fmtDay, useUI } from '../ui';
 
 export interface StartTarget { empId: string; name: string; relation: string; position?: string }
@@ -26,7 +27,7 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
       <div className="page-head">
         <span className="label">내 진단</span>
         <h1>안녕하세요, {name || '임직원'} 님!</h1>
-        <p className="muted">참여 가능한 진단 목록입니다.</p>
+        <p className="muted">지금 참여할 수 있는 진단입니다. Group Survey(조직문화·리더십)와 SSI 1on1이 함께 보입니다.</p>
       </div>
 
       {items === null ? (
@@ -37,6 +38,7 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
         <div className="stack s16">
           {items.map(({ session, targets, general }) => {
             const multi = session.surveyType === '다면';
+            const oo = isOneOnOne(session);
             const done = multi ? targets!.filter((t) => t.submitted).length : general?.submitted ? 1 : 0;
             const total = multi ? targets!.length : 1;
             return (
@@ -44,7 +46,8 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
                 <div className="row between" style={{ alignItems: 'flex-start' }}>
                   <div className="stack s8" style={{ flex: 1, minWidth: 0 }}>
                     <div className="meta">
-                      <span className="chip acc">{multi ? '다면진단' : session.type}</span>
+                      <span className="chip line">{oo ? 'SSI 1on1' : 'Group Survey'}</span>
+                      <span className="chip acc">{oo ? '익명 진단' : multi ? '다면진단' : session.type}</span>
                       <span className="chip line mono">{fmtDay(session.startDate)} ~ {fmtDay(session.endDate)}</span>
                       <span className="chip mono">{dday(session.endDate)}</span>
                     </div>
@@ -59,6 +62,7 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
                   )}
                 </div>
                 <Paragraphs text={session.description} className="muted small" />
+                {oo && <p className="small"><Icon name="shield" className="icon sm" /> 응답은 사번·이름과 분리해 저장하고, 5명 이상 모인 팀 단위로만 집계합니다. 평가에는 쓰지 않습니다.</p>}
 
                 {multi && (
                   <div className="stack s8">

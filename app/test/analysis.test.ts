@@ -173,5 +173,49 @@ console.log('구분 정보 없는 예전 세션');
   ok(withMeta(CS) === CS, '이미 있으면 그대로');
 }
 
+
+console.log('\nSSI 1on1');
+{
+  const { scoreRow, classify, buildUnits, analyzeOneOnOne, keywords, OO_PRESET } = await import('../src/oneonone');
+  const base = { q4: '1년~2년', q9: '30~60분', q10: ['대면'] } as Record<string, unknown>;
+  const sc = (v: number) => Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['q' + (11 + i), v]));
+  const top = scoreRow({ ...base, q6: '3회 이상', q7: '정기 일정으로 등록되어 있다', q8: '1개월 이내', ...sc(5) });
+  ok(top.x === 100 && top.y === 5, 'X 100 · Y 5', top);
+  const low = scoreRow({ ...base, q6: '0회', q7: '등록되어 있지 않다', q8: '3개월보다 전이거나 진행한 적 없음', ...sc(2) });
+  ok(low.x === 0 && low.y === 2, 'X 0 · Y 2', low);
+  const mid = scoreRow({ ...base, q6: '1회', q7: '일부만 등록되어 있다', q8: '1~2개월 전', ...sc(4) });
+  ok(Math.abs(mid.x! - (0.4 * 33.3 + 0.4 * 50 + 0.2 * 66.7)) < 1e-9, '가중치 40·40·20', mid.x);
+  const mixed = scoreRow({ ...base, q6: '3회 이상', q7: '정기 일정으로 등록되어 있다', q8: '1개월 이내', q11: 6, q14: 6, q16: 6, q12: 3, q13: 3, q15: 3, q17: 3, q18: 3, q19: 3, q20: 3 });
+  ok(Math.abs(mixed.y! - 4) < 1e-9, '효과성 = 세 영역 동일 가중(문항 수 가중 아님)', mixed.y);
+  ok(classify(60, 4) === 'Best Practice' && classify(59.9, 4) === '착한 면담형' && classify(80, 3.99) === '형식적 카운팅' && classify(10, 2) === '방치형', '4유형 경계값(60, 4.0 이상)');
+
+  const row = (co: string, hq: string, team: string, a: Record<string, unknown>, 직책 = '팀원', 직책자 = 'N') => ({ date: '2027-03-10', 그룹사명: co, '본부(실)': hq, 팀: team, 직위: '대리', 직책, 직책자, 근속: '1~3년', answers: a });
+  const good = { ...base, q6: '3회 이상', q7: '정기 일정으로 등록되어 있다', q8: '1개월 이내', ...sc(5) };
+  const bad = { ...base, q6: '3회 이상', q7: '정기 일정으로 등록되어 있다', q8: '1개월 이내', ...sc(3), q21: '없음', q22: '지시보다 질문을 해 주면 좋겠다' };
+  const rows = [
+    ...Array.from({ length: 5 }, () => row('A사', '영업본부', '1팀', good)),
+    ...Array.from({ length: 3 }, () => row('A사', '영업본부', '2팀', bad)),
+    ...Array.from({ length: 2 }, () => row('A사', '영업본부', '3팀', bad)),
+    row('A사', '영업본부', '1팀', good, '팀장', 'Y'),
+    ...Array.from({ length: 4 }, () => row('B사', '본부', '팀', good)),
+  ];
+  const { units, unclassified } = buildUnits(rows);
+  const t1 = units.find((u) => u.team === '1팀');
+  ok(t1 && t1.n === 5 && t1.type === 'Best Practice', '5명 팀은 팀 단위 분류');
+  const hq = units.find((u) => u.level === '본부' && u.co === 'A사');
+  ok(hq && hq.n === 6 && hq.merged.length === 2 && hq.type === '형식적 카운팅', '5명 미만 팀 2개 + 팀장 → 본부로 합산(6명)', hq);
+  ok(unclassified.length === 1 && unclassified[0].name === 'B사' && unclassified[0].n === 4, '5명 미만 회사는 분류하지 않음');
+  ok(hq!.texts.length === 5 && hq!.texts.every((t) => t.qid === 'q22'), "단위 서술형에서 '없음' 제외");
+  const sess = { id: 'O27', title: 't', ...OO_PRESET, startDate: '', endDate: '', createdAt: '' };
+  const res = analyzeOneOnOne({ session: sess, rows, assignments: rows.map((_, i) => ({ sessionId: 'O27', 사번: 'E' + i, 그룹사명: i < 11 ? 'A사' : 'B사' })), participants: ['E0', 'e1'] });
+  ok(res.n === 15 && res.typeCounts['Best Practice'] === 1 && res.typeCounts['형식적 카운팅'] === 1, '분석 결과 유형 집계');
+  ok(res.participation!.done === 2 && res.participation!.assigned === 15, '응답률(사번 대소문자 무관)');
+  ok(res.cross.filter((c) => c.dim === '직책 구분' && c.value === '직책자').every((c) => c.hidden && c.x === null), '5명 미만 교차 칸 숨김');
+  ok(analyzeOneOnOne({ session: sess, rows, company: 'B사' }).n === 4, '회사 범위 거르기');
+  const q10 = res.distributions.filter((d) => d.scope === '그룹' && d.qid === 'q10' && d.option === '대면');
+  ok(q10.length === 1 && q10[0].count === 15, '복수 선택 분포');
+  ok(keywords(['질문을 많이 해 주세요', '질문이 더 필요', '일정 공유']).some((k) => k.word === '질문' && k.count === 2), '키워드 조사 떼기');
+}
+
 console.log(`\n결과: ${pass}개 통과, ${fail}개 실패`);
 process.exit(fail ? 1 : 0);

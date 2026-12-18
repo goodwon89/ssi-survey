@@ -172,6 +172,17 @@
 .an-qlist{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5}
 .an-snap{padding-top:12px;border-top:1px solid var(--subtle)}
 .an-links{border:1px dashed var(--border);border-radius:var(--r-card);padding:14px}
+.brand img{border-radius:7px;display:block}
+.brand .brand-co{font-size:14px;font-weight:700;color:var(--ink)}
+.brand .brand-sep{color:var(--border);font-weight:400;font-size:16px}
+/* 허브 */
+.hub h2{font-size:18px}
+.module-card{transition:border-color .15s,box-shadow .15s}
+.module-card:hover{border-color:var(--accent)}
+.module-ic{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--accent-tint);color:var(--accent-strong)}
+.module-ic .icon{width:22px;height:22px}
+.account-bar{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;cursor:pointer;font:inherit;color:inherit;padding:16px 20px}
+.account-bar:hover{border-color:var(--accent)}
 @media print{
   footer,.preview-strip,.skip,.page-head,.no-print,.toast{display:none!important}
   main.wrap{max-width:none;padding:0}
