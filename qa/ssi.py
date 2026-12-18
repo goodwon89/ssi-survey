@@ -1,23 +1,26 @@
 """SSI Survey 허브·1on1 미리보기 점검"""
 from playwright.sync_api import sync_playwright
-URL = "http://localhost:4175/"; S = "/home/claude/v2v/qa/shots5"
+URL = "http://localhost:4175/"; S = "/home/claude/v2v/qa/shots6/oo"
 res, errs = [], []
 def ok(c, n): res.append(("✓ " if c else "✗ ") + n)
 def login(pg, emp, pw, co=None):
-    pg.goto(URL); pg.wait_for_selector("#emp")
+    pg.goto(URL); pg.wait_for_selector(".seg")
+    if "@" in emp:
+        pg.click(".seg button:has-text('HR 담당자')"); pg.fill("#s-id", emp); pg.fill("#s-pw", pw); pg.click("form button[type=submit]"); return
+    pg.click(".seg button:has-text('진단 참여')")
     if co: pg.select_option("#company", co)
-    pg.fill("#emp", emp); pg.fill("#secret", pw); pg.click("button:has-text('본인 인증 및 시작')")
+    pg.fill("#emp", emp); pg.fill("#secret", pw); pg.click("form button[type=submit]")
 with sync_playwright() as p:
     b = p.chromium.launch(); ctx = b.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR", accept_downloads=True)
     pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("console", lambda m: m.type == "error" and errs.append(m.text))
     pg.goto(URL); pg.evaluate("localStorage.clear();sessionStorage.clear()"); pg.reload()
     pg.screenshot(path=f"{S}/0-login.png")
-    login(pg, "ssiadmin", "preview2027"); pg.wait_for_selector("text=기능"); pg.wait_for_timeout(500)
+    login(pg, "hr@ssi.test", "preview-2027"); pg.wait_for_selector(".pick-grid"); pg.wait_for_timeout(500)
     ok("SSI" in pg.locator(".brand").inner_text(), "브랜드 SSI Survey")
-    ok(pg.locator(".module-card").count() == 2, "기능 카드 2개")
+    ok(pg.locator(".mod-card").count() == 2, "기능 카드 2개")
     ok(pg.locator("text=계정·권한 관리").count() >= 1, "계정·권한 관리 바")
     pg.screenshot(path=f"{S}/1-hub.png", full_page=True)
-    pg.click(".module-card:has-text('SSI 1on1') button:has-text('회차·명단 관리')"); pg.wait_for_selector("text=1on1 진단 회차")
+    pg.click(".mod-card:has-text('SSI 1on1') .mod-cta-btn"); pg.wait_for_selector("text=1on1 진단 회차")
     ok(pg.locator(".list-item:has-text('SSI 1on1 진단')").count() >= 2, "1on1 회차 목록")
     ok(pg.locator(".list-item:has-text('조직문화 진단')").count() == 0, "Group Survey 회차 섞이지 않음")
     pg.screenshot(path=f"{S}/2-oo-manage.png", full_page=True)
@@ -25,7 +28,7 @@ with sync_playwright() as p:
     ok(pg.locator("button:has-text('결과 엑셀 다운로드')").count() == 0, "1on1 참여 현황: 결과 엑셀 없음")
     ok(pg.locator("button:has-text('응답 삭제')").count() == 0, "1on1: 개별 응답 삭제 없음")
     pg.screenshot(path=f"{S}/3-oo-results.png", full_page=True)
-    pg.click("button.back"); pg.click("[role=tab]:has-text('분석')"); pg.wait_for_selector("[role=tab]:has-text('4분면 맵')"); pg.wait_for_timeout(800)
+    pg.click("button.back"); pg.click("nav.nav a:has-text('분석')"); pg.wait_for_selector("[role=tab]:has-text('4분면 맵')"); pg.wait_for_timeout(800)
     pg.screenshot(path=f"{S}/4-oo-summary.png", full_page=True)
     for t in ["4분면 맵", "팀별 유형·솔루션", "영역·문항", "정기성 분포", "교차 분석", "서술형", "응답률", "리더 리포트", "연도 비교"]:
         pg.click(f"[role=tab]:has-text('{t}')"); pg.wait_for_timeout(500)
@@ -37,13 +40,13 @@ with sync_playwright() as p:
     with pg.expect_download() as d: pg.click("button:has-text('분석 엑셀')")
     ok(d.value.suggested_filename.startswith("SSI1on1_O2027"), "분석 엑셀 " + d.value.suggested_filename)
     # 계정
-    pg.click("nav.nav a:has-text('계정')"); pg.wait_for_selector("text=그룹사 담당자 계정"); pg.wait_for_timeout(300)
-    ok(pg.locator("td:has-text('hr_ssi')").count() == 1, "담당자 목록 hr_ssi")
+    pg.click("button:has-text('SSI Survey 홈')"); pg.click(".home-admin button"); pg.wait_for_selector("text=가입 승인 대기"); pg.wait_for_timeout(300)
+    ok(pg.locator("td:has-text('sangsangin@ssi.test')").count() == 1, "계정 목록")
     pg.screenshot(path=f"{S}/7-accounts.png", full_page=True)
-    pg.click("nav.nav a:has-text('Group Survey')"); pg.wait_for_selector("text=진단 세션 관리")
+    pg.click("button:has-text('SSI Survey 홈')"); pg.click(".mod-card:has-text('Group Survey') .mod-cta-btn"); pg.wait_for_selector("text=진단 세션 관리")
     ok(pg.locator(".list-item:has-text('1on1')").count() == 0, "Group Survey에 1on1 없음")
     pg.screenshot(path=f"{S}/8-group.png")
-    pg.click("button[aria-label='로그아웃']"); pg.wait_for_selector("#emp")
+    pg.click("button[aria-label='로그아웃']"); pg.wait_for_selector(".seg")
     # 임직원 1on1 응답
     login(pg, "2027001", "900115", "상상인"); pg.wait_for_selector("#pw1"); pg.fill("#pw1", "Hello2027"); pg.fill("#pw2", "Hello2027"); pg.click("button:has-text('비밀번호 저장 후 시작')")
     pg.wait_for_selector("text=SSI 1on1"); pg.screenshot(path=f"{S}/9-dashboard.png", full_page=True)
@@ -67,9 +70,10 @@ with sync_playwright() as p:
     pg.click("button:has-text('대시보드로')"); pg.wait_for_selector("article"); pg.wait_for_timeout(800)
     arts = [a.inner_text().replace("\n", " | ")[:140] for a in pg.locator("article").all()]
     ok(any("SSI 1on1" in a and "참여 완료" in a for a in arts), "대시보드 참여 완료 " + str([a for a in arts if "1on1" in a]))
-    pg.click("button[aria-label='로그아웃']"); pg.wait_for_selector("#emp")
+    pg.click("button[aria-label='로그아웃']"); pg.wait_for_selector(".seg")
     # 그룹사 담당자
-    login(pg, "hr_ssi", "preview2027"); pg.wait_for_selector("text=진단 참여 현황"); pg.wait_for_timeout(300)
+    login(pg, "sangsangin@ssi.test", "preview-2027"); pg.wait_for_selector(".pick-grid"); pg.wait_for_timeout(300)
+    pg.click(".mod-card:has-text('SSI 1on1') .mod-cta-btn"); pg.wait_for_selector("text=참여 현황")
     ok(pg.locator("nav.nav a").count() == 1, "담당자 메뉴: 참여 현황만")
     pg.screenshot(path=f"{S}/12-company.png", full_page=True)
     pg.click(".list-item:has-text('2027 SSI 1on1') button:has-text('참여 현황')"); pg.wait_for_timeout(800)
@@ -80,7 +84,7 @@ with sync_playwright() as p:
     pg.screenshot(path=f"{S}/13-company-results.png", full_page=True)
     # 모바일
     m = b.new_context(viewport={"width": 390, "height": 844}, locale="ko-KR").new_page()
-    m.goto(URL); m.fill("#emp", "ssiadmin"); m.fill("#secret", "preview2027"); m.click("button:has-text('본인 인증 및 시작')"); m.wait_for_selector("text=기능"); m.wait_for_timeout(400)
+    m.goto(URL); m.click(".seg button:has-text('HR 담당자')"); m.fill("#s-id", "hr@ssi.test"); m.fill("#s-pw", "preview-2027"); m.click("form button[type=submit]"); m.wait_for_selector(".pick-grid"); m.wait_for_timeout(400)
     m.screenshot(path=f"{S}/14-hub-mobile.png", full_page=True)
     ok(m.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "모바일 가로 넘침 없음")
     b.close()

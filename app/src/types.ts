@@ -90,9 +90,39 @@ export interface UserProfile {
 
 export type LoginResult =
   | { status: 'ok'; token: string; role: 'user'; profile: UserProfile }
-  | { status: 'ok'; token: string; role: 'admin'; adminId: string }
-  | { status: 'ok'; token: string; role: 'company'; adminId: string; company: string }
   | { status: 'needPassword'; setupToken: string; profile: UserProfile };
+
+/* ---------- HR 담당자 계정 (HR 플랫폼과 같은 방식) ---------- */
+export type StaffRole = 'GROUP_HR' | 'AFFILIATE_MANAGER' | 'GROUP_OWNER';
+export type AccessLevel = 'none' | 'view' | 'edit' | 'admin';
+export type ModuleKey = 'group' | 'oneonone';
+export interface StaffAccess { group: AccessLevel; oneonone: AccessLevel; master: boolean }
+export interface StaffUser {
+  id: string; email: string; name: string; role: StaffRole | ''; roleLabel: string; company: string;
+  status: 'ACTIVE' | 'PENDING' | 'BLOCKED'; isMaster: boolean; permissions: Partial<Record<ModuleKey, AccessLevel>>;
+  access: StaffAccess; createdAt: string; lastLoginAt: string; requestedCompany: string; hasPassword: boolean;
+}
+export interface StaffLoginResult { status: 'ok'; role: 'staff'; token: string; user: StaffUser }
+export const ROLE_LABEL: Record<StaffRole, string> = { GROUP_HR: '인재경영실', AFFILIATE_MANAGER: '그룹사 HR', GROUP_OWNER: '그룹 경영진' };
+export const LEVEL_LABEL: Record<AccessLevel, string> = { none: '없음', view: '조회', edit: '편집', admin: '관리' };
+export const ROLE_PRESETS: Record<StaffRole, Record<ModuleKey, AccessLevel>> = {
+  GROUP_HR: { group: 'admin', oneonone: 'admin' },
+  GROUP_OWNER: { group: 'none', oneonone: 'view' },
+  AFFILIATE_MANAGER: { group: 'view', oneonone: 'view' },
+};
+export const ROLE_MAX: Record<StaffRole, AccessLevel> = { GROUP_HR: 'admin', GROUP_OWNER: 'view', AFFILIATE_MANAGER: 'view' };
+const RANK: Record<AccessLevel, number> = { none: 0, view: 1, edit: 2, admin: 3 };
+export const atLeast = (lv: AccessLevel | undefined, need: AccessLevel) => RANK[lv || 'none'] >= RANK[need];
+/** 화면 표시용(서버가 최종 판단) */
+export function levelFor(role: StaffRole, perms: Partial<Record<ModuleKey, AccessLevel>>, m: ModuleKey): AccessLevel {
+  const lv = perms[m] || ROLE_PRESETS[role][m];
+  return RANK[lv] > RANK[ROLE_MAX[role]] ? ROLE_MAX[role] : lv;
+}
+/** 기능(모듈) 이름 — HR 플랫폼 MODULE_BRANDS와 같은 형식 */
+export const MODULE_BRANDS: Record<ModuleKey, { name: string; subtitle: string; description: string; features: string }> = {
+  group: { name: 'Group Survey', subtitle: '조직문화·리더십 진단', description: '전 임직원 조직문화 진단과 리더십 다면진단 운영·분석', features: '진단 운영 · 참여 현황 · 회사·조직·리더 분석' },
+  oneonone: { name: 'SSI 1on1', subtitle: '1on1 운영 진단', description: '1on1의 일관성과 대화 효과성을 익명으로 진단하고 팀 유형별 처방', features: '4분면 유형 · 맞춤 솔루션 · 리더 리포트' },
+};
 
 export interface DashboardItem {
   session: Omit<SurveySession, 'questions' | 'sectionHeaders'>;
@@ -101,16 +131,11 @@ export interface DashboardItem {
   targets?: { empId: string; name: string; relation: string; position?: string; submitted: boolean }[];
 }
 
-export const ADMIN_IDS = ['ssiadmin', 'hr_master'];
-/** 관리자 ID: 인재경영실(ADMIN_IDS) + 그룹사 담당자(hr_ 로 시작). 사번과 겹치지 않게 소문자 hr_ 규칙 */
-export const isAdminId = (v: string) => { const id = v.trim().toLowerCase(); return ADMIN_IDS.includes(id) || /^hr_[a-z0-9_]{2,30}$/.test(id); };
-
-/** 그룹사 담당자 계정(자사 응답률만 열람) */
-export interface CompanyAdmin { adminId: string; company: string; createdAt: string }
 
 /** 플랫폼 기능(허브 카드) */
 export type Module = 'group' | '1on1';
 export const moduleOf = (s: { type: string }): Module => (s.type === '1on1' ? '1on1' : 'group');
+export const moduleKey = (m: Module): ModuleKey => (m === '1on1' ? 'oneonone' : 'group');
 
 export const GROUP_COMPANIES = [
   '상상인',

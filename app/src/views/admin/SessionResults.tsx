@@ -28,7 +28,7 @@ export default function SessionResults({ session, assignments, setAssignments, o
   const [busy, setBusy] = useState(false);
   const [onlyShort, setOnlyShort] = useState(true);
 
-  const load = () => (companyView ? api.companySubmissions(session.id) : api.submissions(session.id)).then(setSubs).catch((e) => { setSubs([]); ui.toast(e.message, true); });
+  const load = () => api.submissions(session.id).then(setSubs).catch((e) => { setSubs([]); ui.toast(e.message, true); });
   useEffect(() => { load(); }, [session.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const targets = useMemo(() => assignments.filter((a) => a.sessionId === session.id && (a['진단 구분'] || '일반') === (multi ? '다면' : '일반')), [assignments, session.id, multi]);

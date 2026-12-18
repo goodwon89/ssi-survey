@@ -7,7 +7,8 @@
  *   assignments  진단 배정 명단(대상자 엑셀 업로드분)
  *   accounts     임직원 비밀번호(솔트+해시만 저장)
  *   results      제출 결과(응답은 JSON 열)
- *   admins       관리자 계정(솔트+해시)
+ *   users        HR 담당자 계정(인재경영실·그룹사 HR·경영진) — 역할·기능별 권한·솔트+해시
+ *   invites      계정 초대·비밀번호 재설정 1회용 링크(토큰은 해시로만 저장)
  *   log          관리자 작업 기록
  *   oneonone     SSI 1on1 응답 — 사번·이름 없이 소속·직위만(응답과 사람을 잇지 않음)
  *   participation SSI 1on1 참여 기록 — 누가 냈는지만(응답 내용 없음)
@@ -16,6 +17,7 @@
  *   - 응답 결과는 관리자 토큰으로만 조회됩니다. 임직원에게는 '제출 여부'만 돌려줍니다.
  *   - 비밀번호는 평문으로 저장하지 않습니다.
  *   - 로그인 5회 실패 시 10분 잠금.
+ *   - HR 담당자 계정: 회원가입 신청 → 총괄관리자 승인. 비밀번호는 본인만 정하고(초대·재설정 링크), 관리자는 볼 수 없습니다.
  */
 
 const TZ = 'Asia/Seoul';
@@ -30,14 +32,26 @@ const SHEETS = {
   assignments: ['sessionId', '사번', '이름', '그룹사명', '본부(실)', '팀', '직위', '직책', '입사일', '직군', '한국나이', '성별', '고용형태', '생년월일', '진단 구분', '피진단자와의 관계', '피진단자 성명', '피진단자 사번'],
   accounts: ['사번', 'salt', 'hash', 'updatedAt', 'failCount', 'lockedUntil'],
   results: ['resultId', 'timestamp', 'sessionId', 'empId', 'name', 'targetEmpId', 'targetEmpName', 'relation', 'employeeInfo', 'answers', 'startedAt'],
-  admins: ['adminId', 'salt', 'hash', 'failCount', 'lockedUntil', 'role', 'company', 'createdAt'],
+  users: ['id', 'email', 'name', 'role', 'company', 'status', 'isMaster', 'permissions', 'salt', 'hash', 'failCount', 'lockedUntil', 'createdAt', 'lastLoginAt', 'requestedCompany'],
+  invites: ['tokenHash', 'userId', 'kind', 'expiresAt', 'usedAt', 'createdBy', 'createdAt'],
   log: ['timestamp', 'actor', 'action', 'detail'],
   snapshots: ['id', 'createdAt', 'adminId', 'label', 'part', 'data'],
   oneonone: ['responseId', 'date', 'sessionId', '그룹사명', '본부(실)', '팀', '직위', '직책', '직책자', '근속', 'answers'],
   participation: ['sessionId', '사번', 'date'],
 };
 const OO_TYPE_ = '1on1';
-const MAIN_ADMINS_ = ['ssiadmin', 'hr_master'];
+/** 화면 주소 — 초대·재설정 링크에 씀 */
+const APP_URL_ = 'https://goodwon89.github.io/ssi-survey/';
+/** 기능(모듈)별 권한. 역할은 기본값이고 계정별로 칸 단위 조정(상한은 역할별) — HR 플랫폼과 같은 방식 */
+const MODULES_ = ['group', 'oneonone'];
+const LEVEL_RANK_ = { none: 0, view: 1, edit: 2, admin: 3 };
+const ROLE_PRESETS_ = {
+  GROUP_HR: { group: 'admin', oneonone: 'admin' },
+  GROUP_OWNER: { group: 'none', oneonone: 'view' },
+  AFFILIATE_MANAGER: { group: 'view', oneonone: 'view' },
+};
+const ROLE_MAX_ = { GROUP_HR: 'admin', GROUP_OWNER: 'view', AFFILIATE_MANAGER: 'view' };
+const ROLE_LABEL_ = { GROUP_HR: '인재경영실', GROUP_OWNER: '그룹 경영진', AFFILIATE_MANAGER: '그룹사 HR' };
 const MANAGER_KW_ = ['대표', 'CEO', '임원', '본부장', '실장', '팀장', '지점장', '센터장', '부문장'];
 
 /* =========================================================
@@ -68,37 +82,50 @@ function setup() {
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('SSI Survey')
-    .addItem('관리자 비밀번호 설정', 'promptAdminPassword')
+    .addItem('총괄관리자 설정·비밀번호 재설정 링크', 'promptMasterSetup')
     .addItem('시트 초기 설정(setup)', 'setup')
     .addToUi();
 }
 
 /**
- * 관리자 비밀번호 설정 — 스프레드시트 메뉴 [진단 플랫폼 → 관리자 비밀번호 설정]에서 실행.
- * 입력한 비밀번호는 해시로만 저장되고 코드·시트 어디에도 평문으로 남지 않습니다.
+ * 총괄관리자 계정 만들기·복구 — 스프레드시트 메뉴 [SSI Survey → 총괄관리자 설정·비밀번호 재설정 링크].
+ * 이메일(또는 계정 ID)과 이름을 넣으면 인재경영실 총괄관리자로 지정하고, 본인이 비밀번호를 정하는 1회용 링크(24시간)를 보여 줍니다.
+ * 비밀번호를 잊었을 때도 같은 메뉴로 새 링크를 받습니다. 기존 비밀번호는 링크를 쓰는 순간 바뀝니다.
  */
-function promptAdminPassword() {
+function promptMasterSetup() {
   const ui = SpreadsheetApp.getUi();
-  const idRes = ui.prompt('관리자 비밀번호 설정', '관리자 ID를 입력해 주세요. (ssiadmin 또는 hr_master)', ui.ButtonSet.OK_CANCEL);
-  if (idRes.getSelectedButton() !== ui.Button.OK) return;
-  const adminId = str_(idRes.getResponseText()).toLowerCase();
-  if (['ssiadmin', 'hr_master'].indexOf(adminId) < 0) { ui.alert('관리자 ID는 ssiadmin 또는 hr_master만 쓸 수 있습니다.'); return; }
-  const pwRes = ui.prompt('관리자 비밀번호 설정', '[' + adminId + '] 새 비밀번호를 입력해 주세요. (12자 이상)', ui.ButtonSet.OK_CANCEL);
-  if (pwRes.getSelectedButton() !== ui.Button.OK) return;
-  const pw = pwRes.getResponseText();
-  if (!pw || pw.length < 12) { ui.alert('관리자 비밀번호는 12자 이상으로 정해 주세요. 다시 실행해 주세요.'); return; }
-  saveAdmin_(adminId, pw);
-  ui.alert('[' + adminId + '] 관리자 비밀번호를 저장했습니다.');
+  const a = ui.prompt('총괄관리자 설정', '로그인에 쓸 이메일 또는 계정 ID를 입력해 주세요.', ui.ButtonSet.OK_CANCEL);
+  if (a.getSelectedButton() !== ui.Button.OK) return;
+  const b = ui.prompt('총괄관리자 설정', '이름을 입력해 주세요.', ui.ButtonSet.OK_CANCEL);
+  if (b.getSelectedButton() !== ui.Button.OK) return;
+  let link;
+  try { link = bootstrapMaster_(a.getResponseText(), b.getResponseText()).link; }
+  catch (e) { ui.alert(e.message || String(e)); return; }
+  const html = HtmlService.createHtmlOutput(
+    '<div style="font-family:sans-serif;font-size:13px;line-height:1.6">' +
+    '<p>아래 링크를 열어 비밀번호를 정해 주세요. 24시간 동안 한 번만 쓸 수 있습니다.</p>' +
+    '<input style="width:100%;padding:6px;font-size:12px" readonly onclick="this.select()" value="' + link + '">' +
+    '<p style="color:#79716B">이 창을 닫으면 링크를 다시 볼 수 없습니다. 필요하면 메뉴를 다시 실행하세요.</p></div>'
+  ).setWidth(520).setHeight(180);
+  ui.showModalDialog(html, '총괄관리자 비밀번호 설정 링크');
 }
 
-function saveAdmin_(adminId, password) {
-  const salt = Utilities.getUuid();
-  const row = [adminId, salt, hashSecret_(password, salt), '0', ''];
-  const sh = sheet_('admins');
-  const idx = readAll_('admins').findIndex(function (r) { return r.adminId === adminId; });
-  if (idx >= 0) sh.getRange(idx + 2, 1, 1, row.length).setValues([row]);
-  else sh.appendRow(row);
-  log_(adminId, 'setAdminPassword', '');
+function bootstrapMaster_(loginId, name) {
+  ensureSheet_('users'); ensureSheet_('invites');
+  const id = normLogin_(loginId);
+  const nm = str_(name);
+  if (!nm) throw userError_('이름을 입력해 주세요.');
+  const rows = readAll_('users');
+  let u = rows.filter(function (r) { return r.email === id; })[0];
+  if (u) {
+    writeUser_(Object.assign({}, u, { name: nm, role: 'GROUP_HR', company: '', status: 'ACTIVE', isMaster: 'Y', failCount: '0', lockedUntil: '' }));
+  } else {
+    u = { id: Utilities.getUuid(), email: id, name: nm, role: 'GROUP_HR', company: '', status: 'ACTIVE', isMaster: 'Y', permissions: '{}', salt: '', hash: '', failCount: '0', lockedUntil: '', createdAt: now_(), lastLoginAt: '', requestedCompany: 'all' };
+    writeUser_(u);
+  }
+  const tok = issueInvite_(u.id, 'reset', 'spreadsheet', 24);
+  log_('spreadsheet', 'bootstrapMaster', id);
+  return { token: tok, link: APP_URL_ + '#/invite/' + tok };
 }
 
 /* =========================================================
@@ -134,35 +161,42 @@ const ROUTES = {
   companies: function () { return companies_(); },
   login: login_,
   setPassword: setPassword_,
+  staffLogin: staffLogin_,
+  register: register_,
+  checkInvite: checkInvite_,
+  acceptInvite: acceptInvite_,
   // 임직원
   dashboard: function (req) { return dashboard_(auth_(req, 'user')); },
   getSession: function (req) { return getSessionForUser_(auth_(req, 'user'), req.sessionId); },
   submit: function (req) { return submit_(auth_(req, 'user'), req); },
   logout: function (req) { CacheService.getScriptCache().remove('t_' + req.token); return true; },
-  // 관리자
-  adminLoad: function (req) { auth_(req, 'admin'); return { sessions: listSessions_(), assignments: readAll_('assignments') }; },
-  hubStats: function (req) { auth_(req, 'admin'); return hubStats_(); },
-  oneOnOneResults: function (req) { const a = auth_(req, 'admin'); log_(a.adminId, 'oneOnOneResults', req.sessionId); return oneOnOneRows_(req.sessionId); },
-  listCompanyAdmins: function (req) { auth_(req, 'admin'); return listCompanyAdmins_(); },
-  saveCompanyAdmin: function (req) { return saveCompanyAdmin_(auth_(req, 'admin'), req); },
-  deleteCompanyAdmin: function (req) { return deleteCompanyAdmin_(auth_(req, 'admin'), req.adminId); },
-  // 그룹사 담당자(자사 응답률만)
-  companyLoad: function (req) { return companyLoad_(auth_(req, 'company')); },
-  companySubmissions: function (req) { return companySubmissions_(auth_(req, 'company'), req.sessionId); },
-  saveSession: function (req) { return saveSession_(auth_(req, 'admin'), req.session); },
-  deleteSession: function (req) { return deleteSession_(auth_(req, 'admin'), req.sessionId); },
-  uploadAssignments: function (req) { return uploadAssignments_(auth_(req, 'admin'), req.sessionId, req.rows); },
-  deleteAssignment: function (req) { return deleteAssignment_(auth_(req, 'admin'), req); },
-  submissions: function (req) { auth_(req, 'admin'); return submissions_(req.sessionId); },
-  exportResults: function (req) { const a = auth_(req, 'admin'); log_(a.adminId, 'exportResults', req.sessionId); return resultsFor_(req.sessionId); },
-  deleteResult: function (req) { return deleteResult_(auth_(req, 'admin'), req); },
-  resetPassword: function (req) { return resetPassword_(auth_(req, 'admin'), req.empId); },
-  resetAll: function (req) { return resetAll_(auth_(req, 'admin'), req.confirmText); },
-  saveSnapshot: function (req) { return saveSnapshot_(auth_(req, 'admin'), req.label, req.parts); },
-  listSnapshots: function (req) { auth_(req, 'admin'); return listSnapshots_(); },
-  getSnapshot: function (req) { const a = auth_(req, 'admin'); log_(a.adminId, 'getSnapshot', req.id); return getSnapshot_(req.id); },
-  deleteSnapshot: function (req) { return deleteSnapshot_(auth_(req, 'admin'), req.id); },
-  importResults: function (req) { return importResults_(auth_(req, 'admin'), req.sessionId, req.results); },
+  // HR 담당자 공통
+  me: function (req) { return publicUser_(staff_(req)); },
+  changePassword: function (req) { return changePassword_(staff_(req), req); },
+  adminLoad: function (req) { return staffLoad_(staff_(req)); },
+  hubStats: function (req) { return hubStats_(staff_(req)); },
+  submissions: function (req) { const u = staff_(req); needSession_(u, req.sessionId, 'view'); return scopeSubs_(u, req.sessionId, submissions_(req.sessionId)); },
+  // 분석(그룹사 HR 제외). Group Survey 응답은 개인 단위라 인재경영실만
+  oneOnOneResults: function (req) { const u = staff_(req); needAnalysis_(u, 'oneonone'); log_(u.adminId, 'oneOnOneResults', req.sessionId); return oneOnOneRows_(req.sessionId); },
+  exportResults: function (req) { const u = staff_(req); needAnalysis_(u, 'group'); log_(u.adminId, 'exportResults', req.sessionId); return resultsFor_(req.sessionId); },
+  listSnapshots: function (req) { needAnalysis_(staff_(req), 'group'); return listSnapshots_(); },
+  getSnapshot: function (req) { const u = staff_(req); needAnalysis_(u, 'group'); log_(u.adminId, 'getSnapshot', req.id); return getSnapshot_(req.id); },
+  // 운영(편집 권한)
+  saveSession: function (req) { const u = staff_(req); need_(u, moduleOfSession_(req.session), 'edit'); return saveSession_(u, req.session); },
+  deleteSession: function (req) { const u = staff_(req); needSession_(u, req.sessionId, 'admin'); return deleteSession_(u, req.sessionId); },
+  uploadAssignments: function (req) { const u = staff_(req); needSession_(u, req.sessionId, 'edit'); return uploadAssignments_(u, req.sessionId, req.rows); },
+  deleteAssignment: function (req) { const u = staff_(req); needSession_(u, req.sessionId, 'edit'); return deleteAssignment_(u, req); },
+  deleteResult: function (req) { const u = staff_(req); needSession_(u, req.sessionId, 'admin'); return deleteResult_(u, req); },
+  importResults: function (req) { const u = staff_(req); need_(u, 'group', 'admin'); return importResults_(u, req.sessionId, req.results); },
+  saveSnapshot: function (req) { const u = staff_(req); need_(u, 'group', 'edit'); return saveSnapshot_(u, req.label, req.parts); },
+  deleteSnapshot: function (req) { const u = staff_(req); need_(u, 'group', 'admin'); return deleteSnapshot_(u, req.id); },
+  resetPassword: function (req) { const u = staff_(req); needAny_(u, 'edit'); return resetPassword_(u, req.empId); },
+  // 계정·권한(조회는 인재경영실, 변경은 총괄관리자)
+  listUsers: function (req) { const u = staff_(req); needHr_(u); return listUsers_(); },
+  saveUser: function (req) { return saveUser_(needMaster_(staff_(req)), req.user); },
+  deleteUser: function (req) { return deleteUser_(needMaster_(staff_(req)), req.userId); },
+  issueReset: function (req) { return issueReset_(needMaster_(staff_(req)), req.userId); },
+  resetAll: function (req) { return resetAll_(needMaster_(staff_(req)), req.confirmText); },
 };
 
 /* =========================================================
@@ -174,26 +208,6 @@ function login_(req) {
   const empIdRaw = str_(req.empId);
   const secret = str_(req.secret);
   if (!empIdRaw || !secret) throw userError_('사번과 비밀번호(또는 생년월일)를 입력해 주세요.');
-
-  // 관리자(인재경영실) · 그룹사 담당자(hr_로 시작)
-  if (MAIN_ADMINS_.indexOf(empIdRaw.toLowerCase()) >= 0 || /^hr_[a-z0-9_]{2,30}$/.test(empIdRaw.toLowerCase())) {
-    const adminId = empIdRaw.toLowerCase();
-    const rows = readAll_('admins');
-    const idx = rows.findIndex(function (r) { return r.adminId === adminId; });
-    if (idx < 0) throw userError_('비밀번호가 일치하지 않습니다.');
-    const a = rows[idx];
-    checkLock_(a);
-    if (hashSecret_(secret, a.salt) !== a.hash) {
-      bumpFail_('admins', idx, a);
-      throw userError_('비밀번호가 일치하지 않습니다.');
-    }
-    clearFail_('admins', idx);
-    log_(adminId, 'login', '');
-    if (a.role === 'company' && MAIN_ADMINS_.indexOf(adminId) < 0) {
-      return { status: 'ok', role: 'company', adminId: adminId, company: a.company, token: issueToken_({ role: 'company', adminId: adminId, company: a.company }) };
-    }
-    return { status: 'ok', role: 'admin', adminId: adminId, token: issueToken_({ role: 'admin', adminId: adminId }) };
-  }
 
   if (!company) throw userError_('그룹사를 선택해 주세요.');
   const empId = empIdRaw.toUpperCase();
@@ -677,10 +691,15 @@ function oneOnOneRows_(sessionId) {
 }
 
 /** 허브 첫 화면: 진단별 대상 인원(또는 배정 건수)·응답 수 */
-function hubStats_() {
+function hubStats_(u) {
   ensureSheet_('participation');
-  const asg = readAll_('assignments'), res = readAll_('results'), par = readAll_('participation');
-  return listSessions_().map(function (s) {
+  const co = u.role === 'AFFILIATE_MANAGER' ? u.company : '';
+  const asg = readAll_('assignments').filter(function (r) { return !co || r['그룹사명'] === co; });
+  const ids = {}; asg.forEach(function (r) { ids[r.sessionId + '|' + normId_(r['사번'])] = 1; });
+  const mine = function (sid, emp) { return !co || ids[sid + '|' + normId_(emp)]; };
+  const res = readAll_('results').filter(function (r) { return mine(r.sessionId, r.empId); });
+  const par = readAll_('participation').filter(function (r) { return mine(r.sessionId, r['사번']); });
+  return visibleSessions_(u).map(function (s) {
     const rows = asg.filter(function (r) { return r.sessionId === s.id; });
     let assigned, done;
     if (s.type === OO_TYPE_) {
@@ -699,64 +718,261 @@ function hubStats_() {
   });
 }
 
-function listCompanyAdmins_() {
-  return readAll_('admins').filter(function (r) { return r.role === 'company'; }).map(function (r) { return { adminId: r.adminId, company: r.company, createdAt: r.createdAt }; });
+
+/* ---------- HR 담당자 계정 · 권한 (HR 플랫폼과 같은 방식) ---------- */
+function normLogin_(v) {
+  const id = str_(v).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id) && !/^[a-z0-9._-]{3,40}$/.test(id)) throw userError_('이메일 또는 계정 ID(영문 소문자·숫자 3자 이상)를 입력해 주세요.');
+  return id;
 }
 
-/** 그룹사 담당자 계정 만들기·비밀번호 바꾸기(인재경영실 관리자만). ID는 hr_로 시작 */
-function saveCompanyAdmin_(admin, req) {
-  const id = str_(req.adminId).toLowerCase();
-  if (!/^hr_[a-z0-9_]{2,30}$/.test(id) || MAIN_ADMINS_.indexOf(id) >= 0) throw userError_('담당자 ID는 hr_로 시작하는 영문 소문자·숫자로 정해 주세요. (예: hr_ssi)');
-  const company = str_(req.company);
-  if (!company) throw userError_('그룹사를 골라 주세요.');
+function validateStaffPassword_(pw, loginId) {
+  if (pw.length < 12) throw userError_('비밀번호는 12자 이상으로 정해 주세요.');
+  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) throw userError_('비밀번호에는 영문과 숫자를 함께 넣어 주세요.');
+  const local = String(loginId || '').split('@')[0];
+  if (local.length >= 4 && pw.toLowerCase().indexOf(local) >= 0) throw userError_('비밀번호에 계정 ID를 넣을 수 없습니다.');
+}
+
+function parsePerms_(v) { const p = parse_(v, {}); return p && typeof p === 'object' ? p : {}; }
+
+function accessOf_(u, users) {
+  const preset = ROLE_PRESETS_[u.role] || {};
+  const perms = parsePerms_(u.permissions);
+  const max = ROLE_MAX_[u.role] || 'none';
+  const out = {};
+  MODULES_.forEach(function (m) {
+    let lv = LEVEL_RANK_[perms[m]] !== undefined ? perms[m] : (preset[m] || 'none');
+    if (LEVEL_RANK_[lv] > LEVEL_RANK_[max]) lv = max;
+    out[m] = lv;
+  });
+  const masters = (users || readAll_('users')).filter(function (r) { return r.isMaster === 'Y' && r.role === 'GROUP_HR' && r.status === 'ACTIVE'; });
+  out.master = u.role === 'GROUP_HR' && u.status === 'ACTIVE' && (u.isMaster === 'Y' || !masters.length);
+  return out;
+}
+
+function publicUser_(u) {
+  return { id: u.id, email: u.email, name: u.name, role: u.role, roleLabel: ROLE_LABEL_[u.role] || '', company: u.company || '', status: u.status,
+    isMaster: u.isMaster === 'Y', permissions: parsePerms_(u.permissions), access: u.access || accessOf_(u), createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || '',
+    requestedCompany: u.requestedCompany || '', hasPassword: !!u.hash };
+}
+
+function writeUser_(u) {
+  ensureSheet_('users'); ensureHeader_('users');
+  const cols = SHEETS.users;
+  const row = cols.map(function (c) { return u[c] === undefined || u[c] === null ? '' : String(u[c]); });
+  const rows = readAll_('users');
+  const idx = rows.findIndex(function (r) { return r.id === u.id; });
+  const sh = sheet_('users');
+  if (idx >= 0) sh.getRange(idx + 2, 1, 1, cols.length).setNumberFormat('@').setValues([row]);
+  else sh.appendRow(row);
+}
+
+function tokenHash_(t) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'inv|' + t, Utilities.Charset.UTF_8));
+}
+
+function issueInvite_(userId, kind, by, hours) {
+  ensureSheet_('invites');
+  const tok = (Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 48);
+  // 같은 계정의 쓰지 않은 이전 링크는 무효화(새 링크 하나만 유효)
+  const sh = sheet_('invites');
+  readAll_('invites').forEach(function (r, i) { if (r.userId === userId && !r.usedAt) sh.getRange(i + 2, SHEETS.invites.indexOf('usedAt') + 1).setValue('revoked ' + now_()); });
+  sheet_('invites').appendRow([tokenHash_(tok), userId, kind, new Date(Date.now() + hours * 3600000).toISOString(), '', by, now_()]);
+  return tok;
+}
+
+function findInvite_(token) {
+  ensureSheet_('invites');
+  const h = tokenHash_(str_(token));
+  const rows = readAll_('invites');
+  const idx = rows.findIndex(function (r) { return r.tokenHash === h; });
+  if (idx < 0 || rows[idx].usedAt || new Date(rows[idx].expiresAt).getTime() < Date.now()) throw userError_('링크가 만료되었거나 이미 사용되었습니다. 인재경영실에 새 링크를 요청해 주세요.');
+  const u = readAll_('users').filter(function (r) { return r.id === rows[idx].userId; })[0];
+  if (!u || u.status === 'BLOCKED') throw userError_('사용할 수 없는 계정입니다. 인재경영실에 문의해 주세요.');
+  return { idx: idx, row: rows[idx], user: u };
+}
+
+function staffSession_(u) {
+  u.lastLoginAt = now_();
+  u.failCount = '0'; u.lockedUntil = '';
+  writeUser_(u);
+  log_(u.email, 'staffLogin', '');
+  const users = readAll_('users');
+  const pub = publicUser_(Object.assign({}, u, { access: accessOf_(u, users) }));
+  return { status: 'ok', role: 'staff', user: pub, token: issueToken_({ role: 'staff', userId: u.id }) };
+}
+
+function staffLogin_(req) {
+  ensureSheet_('users');
+  const id = str_(req.id).toLowerCase();
   const pw = String(req.password || '');
-  if (pw.length < 10 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) throw userError_('비밀번호는 영문·숫자를 섞어 10자 이상으로 정해 주세요.');
-  const salt = Utilities.getUuid();
+  if (!id || !pw) throw userError_('이메일(또는 계정 ID)과 비밀번호를 입력해 주세요.');
+  const rows = readAll_('users');
+  const idx = rows.findIndex(function (r) { return r.email === id; });
+  const bad = '이메일(계정 ID) 또는 비밀번호가 일치하지 않습니다.';
+  if (idx < 0) throw userError_(bad);
+  const u = rows[idx];
+  checkLock_(u);
+  if (!u.hash || hashSecret_(pw, u.salt) !== u.hash) { bumpFail_('users', idx, u); throw userError_(bad); }
+  if (u.status === 'PENDING') throw userError_('가입 신청을 검토하고 있습니다. 인재경영실 승인 후 로그인할 수 있습니다.');
+  if (u.status !== 'ACTIVE') throw userError_('사용이 중지된 계정입니다. 인재경영실에 문의해 주세요.');
+  return staffSession_(u);
+}
+
+function register_(req) {
+  ensureSheet_('users');
+  const id = normLogin_(req.email);
+  if (!/@/.test(id)) throw userError_('회사 이메일을 입력해 주세요.');
+  const name = str_(req.name);
+  if (!name) throw userError_('성명을 입력해 주세요.');
+  const reqCo = str_(req.requestedCompany);
+  if (!reqCo) throw userError_('역할·소속을 선택해 주세요.');
+  if (reqCo !== 'all' && reqCo !== 'owner' && companies_().indexOf(reqCo) < 0) throw userError_('소속을 목록에서 골라 주세요.');
+  const pw = String(req.password || '');
+  validateStaffPassword_(pw, id);
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    ensureHeader_('admins');
-    const rows = readAll_('admins');
-    const idx = rows.findIndex(function (r) { return r.adminId === id; });
-    const row = [id, salt, hashSecret_(pw, salt), '0', '', 'company', company, idx >= 0 ? rows[idx].createdAt || now_() : now_()];
-    const sh = sheet_('admins');
-    if (idx >= 0) sh.getRange(idx + 2, 1, 1, row.length).setValues([row]);
-    else sh.appendRow(row);
-  } finally {
-    lock.releaseLock();
-  }
-  log_(admin.adminId, 'saveCompanyAdmin', id + ' / ' + company);
-  return listCompanyAdmins_();
+    if (readAll_('users').some(function (r) { return r.email === id; })) throw userError_('이미 가입 신청했거나 등록된 이메일입니다. 인재경영실에 문의해 주세요.');
+    const salt = Utilities.getUuid();
+    writeUser_({ id: Utilities.getUuid(), email: id, name: name, role: '', company: '', status: 'PENDING', isMaster: '', permissions: '{}',
+      salt: salt, hash: hashSecret_(pw, salt), failCount: '0', lockedUntil: '', createdAt: now_(), lastLoginAt: '', requestedCompany: reqCo });
+  } finally { lock.releaseLock(); }
+  log_(id, 'register', reqCo);
+  return { registered: true };
 }
 
-function deleteCompanyAdmin_(admin, adminId) {
-  const id = str_(adminId).toLowerCase();
-  if (MAIN_ADMINS_.indexOf(id) >= 0) throw userError_('인재경영실 관리자 계정은 지울 수 없습니다.');
-  const rows = readAll_('admins');
-  const idx = rows.findIndex(function (r) { return r.adminId === id && r.role === 'company'; });
-  if (idx < 0) throw userError_('해당 담당자 계정을 찾을 수 없습니다.');
-  sheet_('admins').deleteRow(idx + 2);
-  log_(admin.adminId, 'deleteCompanyAdmin', id);
-  return listCompanyAdmins_();
+function checkInvite_(req) {
+  const f = findInvite_(req.token);
+  return { kind: f.row.kind, name: f.user.name, email: f.user.email, company: f.user.company || '', roleLabel: ROLE_LABEL_[f.user.role] || '' };
 }
 
-/** 그룹사 담당자: 진행 기간 정보와 자사 명단(생년월일 제외)만 */
-function companyLoad_(c) {
-  const mine = readAll_('assignments').filter(function (r) { return r['그룹사명'] === c.company; }).map(function (r) {
+function acceptInvite_(req) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const f = findInvite_(req.token);
+    const pw = String(req.password || '');
+    validateStaffPassword_(pw, f.user.email);
+    const u = f.user;
+    u.salt = Utilities.getUuid(); u.hash = hashSecret_(pw, u.salt);
+    if (u.status !== 'ACTIVE') throw userError_('아직 승인되지 않은 계정입니다. 인재경영실에 문의해 주세요.');
+    sheet_('invites').getRange(f.idx + 2, SHEETS.invites.indexOf('usedAt') + 1).setValue(now_());
+    log_(u.email, 'acceptInvite', f.row.kind);
+    return staffSession_(u);
+  } finally { lock.releaseLock(); }
+}
+
+/** 요청마다 시트에서 계정 상태·권한을 다시 읽음(중지·권한 변경이 바로 반영) */
+function staff_(req) {
+  const p = auth_(req, 'staff');
+  const users = readAll_('users');
+  const u = users.filter(function (r) { return r.id === p.userId; })[0];
+  if (!u || u.status !== 'ACTIVE') { const e = userError_('사용할 수 없는 계정입니다. 다시 로그인해 주세요.'); e.code = 'AUTH'; throw e; }
+  u.access = accessOf_(u, users);
+  u.adminId = u.email; // 작업 기록용
+  return u;
+}
+
+function denied_() { const e = userError_('이 작업을 할 권한이 없습니다. 인재경영실에 권한을 요청해 주세요.'); e.code = 'FORBIDDEN'; return e; }
+function need_(u, mod, level) { if (LEVEL_RANK_[u.access[mod] || 'none'] < LEVEL_RANK_[level]) throw denied_(); return u; }
+function needAny_(u, level) { if (!MODULES_.some(function (m) { return LEVEL_RANK_[u.access[m]] >= LEVEL_RANK_[level]; })) throw denied_(); return u; }
+function needHr_(u) { if (u.role !== 'GROUP_HR') throw denied_(); return u; }
+function needMaster_(u) { if (!u.access.master) throw denied_(); return u; }
+/** 분석: 그룹사 HR은 자사 참여 현황만. Group Survey는 개인 응답이 보여 인재경영실만 */
+function needAnalysis_(u, mod) {
+  if (u.role === 'AFFILIATE_MANAGER') throw denied_();
+  if (mod === 'group' && u.role !== 'GROUP_HR') throw denied_();
+  return need_(u, mod, 'view');
+}
+function moduleOfSession_(s) { return s && s.type === OO_TYPE_ ? 'oneonone' : 'group'; }
+function needSession_(u, sessionId, level) {
+  const s = findSession_(sessionId);
+  return need_(u, s ? moduleOfSession_(s) : 'group', level);
+}
+function visibleSessions_(u) {
+  return listSessions_().filter(function (s) { return LEVEL_RANK_[u.access[moduleOfSession_(s)]] >= 1; });
+}
+
+/** 화면 첫 자료: 볼 수 있는 진단과 명단(그룹사 HR은 자사만, 생년월일은 인재경영실 편집 권한만) */
+function staffLoad_(u) {
+  const sessions = visibleSessions_(u);
+  const ids = {}; sessions.forEach(function (s) { ids[s.id] = moduleOfSession_(s); });
+  const co = u.role === 'AFFILIATE_MANAGER' ? u.company : '';
+  const assignments = readAll_('assignments').filter(function (r) { return ids[r.sessionId] && (!co || r['그룹사명'] === co); }).map(function (r) {
+    if (u.role === 'GROUP_HR' && LEVEL_RANK_[u.access[ids[r.sessionId]]] >= 2) return r;
     const o = {}; Object.keys(r).forEach(function (k) { if (k !== '생년월일') o[k] = r[k]; }); return o;
   });
-  const ids = {}; mine.forEach(function (r) { ids[r.sessionId] = 1; });
-  return {
-    company: c.company,
-    sessions: listSessions_().filter(function (s) { return ids[s.id]; }).map(sessionMeta_),
-    assignments: mine,
-  };
+  return { me: publicUser_(u), sessions: u.role === 'GROUP_HR' ? sessions : sessions.map(sessionMeta_), assignments: assignments };
 }
 
-function companySubmissions_(c, sessionId) {
+function scopeSubs_(u, sessionId, list) {
+  if (u.role !== 'AFFILIATE_MANAGER') return list;
   const mine = {};
-  readAll_('assignments').forEach(function (r) { if (r.sessionId === sessionId && r['그룹사명'] === c.company) mine[normId_(r['사번'])] = 1; });
-  return submissions_(sessionId).filter(function (x) { return mine[x.empId]; });
+  readAll_('assignments').forEach(function (r) { if (r.sessionId === sessionId && r['그룹사명'] === u.company) mine[normId_(r['사번'])] = 1; });
+  return list.filter(function (x) { return mine[x.empId]; });
+}
+
+function changePassword_(u, req) {
+  if (!u.hash || hashSecret_(String(req.current || ''), u.salt) !== u.hash) throw userError_('현재 비밀번호가 일치하지 않습니다.');
+  const pw = String(req.next || '');
+  validateStaffPassword_(pw, u.email);
+  if (pw === String(req.current)) throw userError_('새 비밀번호는 지금 비밀번호와 달라야 합니다.');
+  u.salt = Utilities.getUuid(); u.hash = hashSecret_(pw, u.salt);
+  delete u.access; delete u.adminId;
+  writeUser_(u);
+  log_(u.email, 'changePassword', '');
+  return true;
+}
+
+function listUsers_() {
+  ensureSheet_('users');
+  const users = readAll_('users');
+  return users.map(function (u) { return publicUser_(Object.assign({}, u, { access: accessOf_(u, users) })); })
+    .sort(function (a, b) { return (a.status === 'PENDING' ? 0 : 1) - (b.status === 'PENDING' ? 0 : 1) || String(a.name).localeCompare(String(b.name), 'ko'); });
+}
+
+/** 총괄관리자: 승인·역할·소속·기능별 권한·상태·총괄 지정 */
+function saveUser_(admin, input) {
+  const users = readAll_('users');
+  const u = users.filter(function (r) { return r.id === str_(input && input.id); })[0];
+  if (!u) throw userError_('계정을 찾을 수 없습니다.');
+  const role = str_(input.role);
+  if (!ROLE_PRESETS_[role]) throw userError_('역할을 골라 주세요.');
+  const company = role === 'AFFILIATE_MANAGER' ? str_(input.company) : '';
+  if (role === 'AFFILIATE_MANAGER' && companies_().indexOf(company) < 0) throw userError_('그룹사 HR은 소속 그룹사를 골라 주세요.');
+  const status = ['ACTIVE', 'BLOCKED', 'PENDING'].indexOf(input.status) >= 0 ? input.status : u.status;
+  const perms = {};
+  MODULES_.forEach(function (m) { const v = input.permissions && input.permissions[m]; if (LEVEL_RANK_[v] !== undefined) perms[m] = v; });
+  const isMaster = role === 'GROUP_HR' && !!input.isMaster;
+  if (u.id === admin.id && (status !== 'ACTIVE' || !isMaster)) {
+    const others = users.some(function (r) { return r.id !== u.id && r.isMaster === 'Y' && r.role === 'GROUP_HR' && r.status === 'ACTIVE'; });
+    if (!others) throw userError_('다른 총괄관리자를 먼저 지정한 뒤 본인의 총괄 권한·상태를 바꿀 수 있습니다.');
+  }
+  Object.assign(u, { name: str_(input.name) || u.name, role: role, company: company, status: status, isMaster: isMaster ? 'Y' : '', permissions: JSON.stringify(perms) });
+  writeUser_(u);
+  log_(admin.email, 'saveUser', u.email + ' / ' + role + ' / ' + status);
+  return listUsers_();
+}
+
+function deleteUser_(admin, userId) {
+  if (str_(userId) === admin.id) throw userError_('본인 계정은 지울 수 없습니다.');
+  const rows = readAll_('users');
+  const idx = rows.findIndex(function (r) { return r.id === str_(userId); });
+  if (idx < 0) throw userError_('계정을 찾을 수 없습니다.');
+  sheet_('users').deleteRow(idx + 2);
+  log_(admin.email, 'deleteUser', rows[idx].email);
+  return listUsers_();
+}
+
+/** 비밀번호 재설정(또는 최초 설정) 1회용 링크 — 72시간. 관리자는 비밀번호를 정하거나 볼 수 없음 */
+function issueReset_(admin, userId) {
+  const u = readAll_('users').filter(function (r) { return r.id === str_(userId); })[0];
+  if (!u) throw userError_('계정을 찾을 수 없습니다.');
+  if (u.status !== 'ACTIVE') throw userError_('승인된(사용 중) 계정만 링크를 보낼 수 있습니다.');
+  const tok = issueInvite_(u.id, u.hash ? 'reset' : 'invite', admin.email, 72);
+  log_(admin.email, 'issueReset', u.email);
+  return { token: tok, link: APP_URL_ + '#/invite/' + tok, expiresHours: 72, name: u.name, email: u.email };
 }
 
 function deleteResult_(admin, req) {

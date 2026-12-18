@@ -11,6 +11,7 @@
     "test:analysis": "tsx test/analysis.test.ts"
   },
   "dependencies": {
+    "lucide-react": "^0.511.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "xlsx": "^0.18.5"

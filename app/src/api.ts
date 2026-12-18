@@ -1,5 +1,5 @@
 // API 클라이언트 — 운영: Apps Script 웹 앱 / 미리보기: 브라우저 안에서 같은 Code.gs 실행
-import type { Assignment, CompanyAdmin, DashboardItem, LoginResult, SubmissionKey, SurveyResult, SurveySession } from './types';
+import type { Assignment, DashboardItem, LoginResult, StaffLoginResult, StaffUser, SubmissionKey, SurveyResult, SurveySession } from './types';
 import type { OoRow } from './oneonone';
 
 export interface HubStat { sessionId: string; assigned: number; done: number }
@@ -42,12 +42,18 @@ async function call<T>(body: Body): Promise<T> {
 }
 
 // ---- 토큰 보관(탭을 닫으면 사라지도록 sessionStorage) ----
-const TOKEN_KEY = 'ssi-survey-token';
+const TOKEN_KEY = 'ssi-survey-session';
+export type AuthState =
+  | { token: string; role: 'user'; name: string; empId: string; company: string }
+  | { token: string; role: 'staff'; user: StaffUser };
 const store = {
-  get(): { token: string; role: 'user' | 'admin' | 'company'; name?: string; empId?: string; company?: string; adminId?: string } | null {
-    try { return JSON.parse(sessionStorage.getItem(TOKEN_KEY) || 'null'); } catch { return null; }
+  get(): AuthState | null {
+    try {
+      const v = JSON.parse(sessionStorage.getItem(TOKEN_KEY) || 'null');
+      return v && (v.role === 'user' || v.role === 'staff') ? v : null;
+    } catch { return null; }
   },
-  set(v: unknown) { try { sessionStorage.setItem(TOKEN_KEY, JSON.stringify(v)); } catch { /* 저장 불가 환경 */ } },
+  set(v: AuthState) { try { sessionStorage.setItem(TOKEN_KEY, JSON.stringify(v)); } catch { /* 저장 불가 환경 */ } },
   clear() { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* noop */ } },
 };
 export const auth = store;
@@ -66,12 +72,17 @@ export const api = {
 
   hubStats: () => call<HubStat[]>({ action: 'hubStats', token: token() }),
   oneOnOneResults: (sessionId: string) => call<OoRow[]>({ action: 'oneOnOneResults', token: token(), sessionId }),
-  listCompanyAdmins: () => call<CompanyAdmin[]>({ action: 'listCompanyAdmins', token: token() }),
-  saveCompanyAdmin: (p: { adminId: string; company: string; password: string }) => call<CompanyAdmin[]>({ action: 'saveCompanyAdmin', token: token(), ...p }),
-  deleteCompanyAdmin: (adminId: string) => call<CompanyAdmin[]>({ action: 'deleteCompanyAdmin', token: token(), adminId }),
-  companyLoad: () => call<{ company: string; sessions: SurveySession[]; assignments: Assignment[] }>({ action: 'companyLoad', token: token() }),
-  companySubmissions: (sessionId: string) => call<SubmissionKey[]>({ action: 'companySubmissions', token: token(), sessionId }),
-  adminLoad: () => call<{ sessions: SurveySession[]; assignments: Assignment[] }>({ action: 'adminLoad', token: token() }),
+  staffLogin: (id: string, password: string) => call<StaffLoginResult>({ action: 'staffLogin', id, password }),
+  register: (p: { name: string; email: string; password: string; requestedCompany: string }) => call<{ registered: true }>({ action: 'register', ...p }),
+  checkInvite: (tok: string) => call<{ kind: 'invite' | 'reset'; name: string; email: string; company: string; roleLabel: string }>({ action: 'checkInvite', token: tok }),
+  acceptInvite: (tok: string, password: string) => call<StaffLoginResult>({ action: 'acceptInvite', token: tok, password }),
+  me: () => call<StaffUser>({ action: 'me', token: token() }),
+  changePassword: (current: string, next: string) => call<boolean>({ action: 'changePassword', token: token(), current, next }),
+  listUsers: () => call<StaffUser[]>({ action: 'listUsers', token: token() }),
+  saveUser: (user: Partial<StaffUser> & { id: string }) => call<StaffUser[]>({ action: 'saveUser', token: token(), user }),
+  deleteUser: (userId: string) => call<StaffUser[]>({ action: 'deleteUser', token: token(), userId }),
+  issueReset: (userId: string) => call<{ token: string; link: string; expiresHours: number; name: string; email: string }>({ action: 'issueReset', token: token(), userId }),
+  adminLoad: () => call<{ me: StaffUser; sessions: SurveySession[]; assignments: Assignment[] }>({ action: 'adminLoad', token: token() }),
   saveSession: (session: SurveySession) => call<SurveySession[]>({ action: 'saveSession', token: token(), session }),
   deleteSession: (sessionId: string) => call<SurveySession[]>({ action: 'deleteSession', token: token(), sessionId }),
   uploadAssignments: (sessionId: string, rows: Partial<Assignment>[]) => call<Assignment[]>({ action: 'uploadAssignments', token: token(), sessionId, rows }),

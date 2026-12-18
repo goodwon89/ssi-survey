@@ -13,16 +13,23 @@ const ok = (cond: unknown, name: string, extra?: unknown) => {
 const store: Store = { sheets: [] };
 const gas = createGasRuntime(store, () => {}).load(readFileSync(new URL('../../apps-script/Code.gs', import.meta.url), 'utf8'));
 gas.setup();
-gas.sheet_('admins').appendRow(['ssiadmin', 's', gas.hashSecret_('admin-pass-12345', 's'), '0', '']);
 
 const kst = (o: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + o * 86400000));
 const C = gas.call as (b: Record<string, unknown>) => { ok: boolean; data?: any; error?: string; code?: string };
 
 console.log('관리자');
-const al = C({ action: 'login', empId: 'SSIADMIN', secret: 'admin-pass-12345' });
-ok(al.ok && al.data.role === 'admin', '관리자 로그인(대소문자 무관)');
+const boot = gas.bootstrapMaster_('HR@SSI.test', '총괄');
+ok(/#\/invite\/[a-z0-9]{40,}$/.test(boot.link), '총괄관리자 설정 링크(스프레드시트 메뉴)');
+ok(!C({ action: 'staffLogin', id: 'hr@ssi.test', password: 'whatever-123' }).ok, '비밀번호 정하기 전에는 로그인 불가');
+ok(C({ action: 'checkInvite', token: boot.token }).data.name === '총괄', '링크 확인');
+ok(C({ action: 'acceptInvite', token: boot.token, password: 'short1' }).error?.includes('12자'), '12자 미만 거부');
+const acc = C({ action: 'acceptInvite', token: boot.token, password: 'Master-pass-2027' });
+ok(acc.ok && acc.data.role === 'staff' && acc.data.user.access.master && acc.data.user.access.group === 'admin', '링크로 비밀번호 설정 → 바로 로그인(총괄·관리 권한)');
+ok(C({ action: 'acceptInvite', token: boot.token, password: 'Master-pass-2027' }).error?.includes('만료'), '링크는 한 번만');
+const al = C({ action: 'staffLogin', id: 'HR@ssi.TEST', password: 'Master-pass-2027' });
+ok(al.ok && al.data.user.roleLabel === '인재경영실', '이메일 로그인(대소문자 무관)');
 const AT = al.data.token;
-ok(!C({ action: 'login', empId: 'ssiadmin', secret: '1357' }).ok, '옛 비밀번호 1357 거부');
+ok(!C({ action: 'staffLogin', id: 'hr@ssi.test', password: 'wrong-pass-0000' }).ok, '틀린 비밀번호 거부');
 
 const mk = (id: string, title: string, p: typeof PRESETS.조직문화 | typeof PRESETS.리더십, start = kst(-1), end = kst(10)) =>
   C({ action: 'saveSession', token: AT, session: { id, title, ...p, startDate: start, endDate: end, createdAt: '' } });
@@ -173,24 +180,61 @@ console.log('SSI 1on1');
   const hs = C({ action: 'hubStats', token: AT }).data.find((x: any) => x.sessionId === 'O27');
   ok(hs.assigned === 3 && hs.done === 1, '허브 응답률(1on1)', hs);
 
-  console.log('그룹사 담당자');
-  ok(C({ action: 'saveCompanyAdmin', token: AT, adminId: 'ssiadmin', company: '상상인', password: 'Company2027x' }).error?.includes('hr_'), 'ID 규칙(hr_)');
-  ok(C({ action: 'saveCompanyAdmin', token: AT, adminId: 'hr_ssi', company: '상상인', password: 'short1' }).error?.includes('10자'), '비밀번호 규칙');
-  const ca = C({ action: 'saveCompanyAdmin', token: AT, adminId: 'HR_SSI', company: '상상인', password: 'Company2027x' });
-  ok(ca.ok && ca.data.length === 1 && ca.data[0].adminId === 'hr_ssi', '담당자 계정 생성');
-  ok(!C({ action: 'saveCompanyAdmin', token: UT, adminId: 'hr_x1', company: '상상인', password: 'Company2027x' }).ok, '임직원은 담당자 계정 못 만듦');
-  const cl = C({ action: 'login', empId: 'hr_ssi', secret: 'Company2027x' });
-  ok(cl.ok && cl.data.role === 'company' && cl.data.company === '상상인', '담당자 로그인(회사 정보)');
-  const CT = cl.data.token;
-  ok(C({ action: 'adminLoad', token: CT }).code === 'AUTH' && C({ action: 'oneOnOneResults', token: CT, sessionId: 'O27' }).code === 'AUTH' && C({ action: 'exportResults', token: CT, sessionId: 'C27' }).code === 'AUTH', '담당자는 결과·전체 명단 조회 불가');
-  const cload = C({ action: 'companyLoad', token: CT }).data;
-  ok(cload.assignments.every((r: any) => r['그룹사명'] === '상상인' && r['생년월일'] === undefined) && cload.sessions.every((s: any) => !s.questions), '자사 명단만(생년월일 제외), 문항 없이');
-  ok(!cload.assignments.some((r: any) => r['사번'] === 'Q901'), '다른 그룹사 명단 안 보임');
-  const cs = C({ action: 'companySubmissions', token: CT, sessionId: 'O27' }).data;
-  ok(cs.length === 1 && cs[0].empId === 'A001', '자사 참여 여부만');
-  ok(C({ action: 'deleteCompanyAdmin', token: AT, adminId: 'hr_ssi' }).data.length === 0, '담당자 계정 삭제');
-  ok(!C({ action: 'login', empId: 'hr_ssi', secret: 'Company2027x' }).ok, '삭제 후 로그인 불가');
-  ok(C({ action: 'deleteCompanyAdmin', token: AT, adminId: 'ssiadmin' }).error?.includes('지울 수 없'), '인재경영실 계정 삭제 불가');
+  console.log('HR 담당자 계정 · 권한');
+  ok(C({ action: 'register', email: 'kim@ssi.test', name: '김담당', requestedCompany: '상상인', password: 'short' }).error?.includes('12자'), '가입: 비밀번호 규칙');
+  ok(C({ action: 'register', email: 'kim@ssi.test', name: '김담당', requestedCompany: '없는회사', password: 'Affiliate-2027x' }).error?.includes('소속'), '가입: 소속 확인');
+  ok(C({ action: 'register', email: 'kim@ssi.test', name: '김담당', requestedCompany: '상상인', password: 'Affiliate-2027x' }).ok, '회원가입 신청');
+  ok(C({ action: 'register', email: 'KIM@ssi.test', name: '김담당', requestedCompany: '상상인', password: 'Affiliate-2027x' }).error?.includes('이미'), '중복 신청 거부');
+  ok(C({ action: 'staffLogin', id: 'kim@ssi.test', password: 'Affiliate-2027x' }).error?.includes('승인'), '승인 전 로그인 불가');
+  const users = C({ action: 'listUsers', token: AT }).data;
+  const kim = users.find((u: any) => u.email === 'kim@ssi.test');
+  ok(users[0].status === 'PENDING' && kim.requestedCompany === '상상인', '승인 대기 먼저 표시');
+  ok(C({ action: 'saveUser', token: AT, user: { ...kim, role: 'AFFILIATE_MANAGER', company: '', status: 'ACTIVE' } }).error?.includes('소속'), '그룹사 HR은 소속 필수');
+  ok(C({ action: 'saveUser', token: AT, user: { ...kim, role: 'AFFILIATE_MANAGER', company: '상상인', status: 'ACTIVE', permissions: { group: 'admin' } } }).ok, '총괄관리자 승인');
+  const kl = C({ action: 'staffLogin', id: 'kim@ssi.test', password: 'Affiliate-2027x' });
+  ok(kl.ok && kl.data.user.access.group === 'view' && kl.data.user.access.oneonone === 'view', '그룹사 HR 권한은 조회가 상한(관리로 올려도 조회)');
+  const KT = kl.data.token;
+  const kload = C({ action: 'adminLoad', token: KT }).data;
+  ok(kload.assignments.length > 0 && kload.assignments.every((r: any) => r['그룹사명'] === '상상인' && r['생년월일'] === undefined) && kload.sessions.every((s: any) => !s.questions), '그룹사 HR: 자사 명단만(생년월일·문항 제외)');
+  ok(!kload.assignments.some((r: any) => r['사번'] === 'Q901'), '다른 그룹사 명단 안 보임');
+  const ks = C({ action: 'submissions', token: KT, sessionId: 'O27' }).data;
+  ok(ks.length === 1 && ks[0].empId === 'A001', '그룹사 HR: 자사 참여 여부만');
+  ok(C({ action: 'hubStats', token: KT }).data.find((x: any) => x.sessionId === 'O27').assigned === 2, '그룹사 HR: 홈 응답률도 자사 기준');
+  ok(C({ action: 'oneOnOneResults', token: KT, sessionId: 'O27' }).code === 'FORBIDDEN' && C({ action: 'exportResults', token: KT, sessionId: 'C27' }).code === 'FORBIDDEN', '그룹사 HR: 응답·분석 불가');
+  ok(C({ action: 'saveSession', token: KT, session: { id: 'X1', title: 'x', ...OO_PRESET, startDate: kst(0), endDate: kst(1), createdAt: '' } }).code === 'FORBIDDEN', '그룹사 HR: 진단 수정 불가');
+  ok(C({ action: 'listUsers', token: KT }).code === 'FORBIDDEN' && C({ action: 'resetAll', token: KT, confirmText: '전체 초기화' }).code === 'FORBIDDEN', '그룹사 HR: 계정 관리·초기화 불가');
+  ok(C({ action: 'changePassword', token: KT, current: 'Affiliate-2027x', next: 'Affiliate-2028y' }).ok && C({ action: 'staffLogin', id: 'kim@ssi.test', password: 'Affiliate-2028y' }).ok, '본인 비밀번호 변경');
+
+  // 경영진: 1on1 분석 조회, Group Survey는 기본 없음
+  C({ action: 'register', email: 'ceo@ssi.test', name: '대표', requestedCompany: 'owner', password: 'Owner-pass-2027' });
+  let ceo = C({ action: 'listUsers', token: AT }).data.find((u: any) => u.email === 'ceo@ssi.test');
+  C({ action: 'saveUser', token: AT, user: { ...ceo, role: 'GROUP_OWNER', status: 'ACTIVE' } });
+  const OT = C({ action: 'staffLogin', id: 'ceo@ssi.test', password: 'Owner-pass-2027' }).data.token;
+  ok(C({ action: 'oneOnOneResults', token: OT, sessionId: 'O27' }).ok, '경영진: 1on1 익명 분석 조회');
+  ok(C({ action: 'adminLoad', token: OT }).data.sessions.every((s: any) => s.type === '1on1'), '경영진: Group Survey 기본 비공개');
+  ceo = C({ action: 'listUsers', token: AT }).data.find((u: any) => u.email === 'ceo@ssi.test');
+  C({ action: 'saveUser', token: AT, user: { ...ceo, permissions: { group: 'view', oneonone: 'view' } } });
+  ok(C({ action: 'adminLoad', token: OT }).data.sessions.some((s: any) => s.type !== '1on1') && C({ action: 'exportResults', token: OT, sessionId: 'C27' }).code === 'FORBIDDEN', '권한을 열어도 개인 응답(Group Survey 원자료)은 인재경영실만');
+  ok(C({ action: 'saveUser', token: AT, user: { ...ceo, status: 'BLOCKED' } }).ok && C({ action: 'me', token: OT }).code === 'AUTH', '사용 중지 즉시 반영');
+
+  // 재설정 링크
+  const k2 = C({ action: 'listUsers', token: AT }).data.find((u: any) => u.email === 'kim@ssi.test');
+  ok(C({ action: 'issueReset', token: KT, userId: k2.id }).code === 'FORBIDDEN', '재설정 링크는 총괄만');
+  const rl = { ...C({ action: 'issueReset', token: AT, userId: k2.id }).data };
+  ok(rl.link.includes('#/invite/') && C({ action: 'checkInvite', token: rl.token }).data.kind === 'reset', '재설정 링크 발급');
+  const rl0 = rl; const rl2 = C({ action: 'issueReset', token: AT, userId: k2.id }).data;
+  ok(C({ action: 'checkInvite', token: rl0.token }).error?.includes('만료'), '새 링크를 발급하면 이전 링크 무효');
+  Object.assign(rl, rl2);
+  ok(C({ action: 'acceptInvite', token: rl.token, password: 'Reset-pass-2029' }).ok && C({ action: 'staffLogin', id: 'kim@ssi.test', password: 'Reset-pass-2029' }).ok, '링크로 새 비밀번호');
+  const me = C({ action: 'listUsers', token: AT }).data.find((u: any) => u.email === 'hr@ssi.test');
+  ok(C({ action: 'saveUser', token: AT, user: { ...me, isMaster: false } }).error?.includes('다른 총괄'), '마지막 총괄관리자는 해제 불가');
+  ok(C({ action: 'deleteUser', token: AT, userId: me.id }).error?.includes('본인'), '본인 삭제 불가');
+  ok(C({ action: 'deleteUser', token: AT, userId: k2.id }).ok && !C({ action: 'staffLogin', id: 'kim@ssi.test', password: 'Reset-pass-2029' }).ok, '계정 삭제');
+  ok(C({ action: 'oneOnOneResults', token: UT, sessionId: 'O27' }).code === 'AUTH', '임직원 토큰은 HR 기능 불가');
+  for (let i = 0; i < 5; i++) C({ action: 'staffLogin', id: 'hr@ssi.test', password: 'wrong-pass-0000' });
+  ok(C({ action: 'staffLogin', id: 'hr@ssi.test', password: 'Master-pass-2027' }).error?.includes('로그인이 제한'), 'HR 계정도 5회 실패 → 잠금');
+  const relink = gas.bootstrapMaster_('hr@ssi.test', '총괄');
+  ok(C({ action: 'acceptInvite', token: relink.token, password: 'Master-pass-2030' }).ok, '총괄관리자 분실·잠금 → 스프레드시트 메뉴 링크로 복구');
 }
 
 console.log('잠금 · 초기화');

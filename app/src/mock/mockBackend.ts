@@ -6,8 +6,8 @@ import { analysisDemoRows, DEMO_SESSIONS } from './analysisDemo';
 import { OO_PRESET } from '../oneonone';
 import { ooDemoRoster, ooDemoRows } from './ooDemo';
 
-const KEY = 'ssi-survey-preview-store-v3';
-export const PREVIEW_ADMIN_PASSWORD = 'preview2027';
+const KEY = 'ssi-survey-preview-store-v4';
+export const PREVIEW_ADMIN_PASSWORD = 'preview-2027';
 
 function kstDate(offsetDays: number) {
   const d = new Date(Date.now() + offsetDays * 86400000);
@@ -32,8 +32,17 @@ if (!store.sheets.length) seed();
 function seed() {
   gas.setup();
   const salt = 'preview-salt';
-  gas.sheet_('admins').appendRow(['ssiadmin', salt, gas.hashSecret_(PREVIEW_ADMIN_PASSWORD, salt), '0', '', 'admin', '', '']);
-  gas.sheet_('admins').appendRow(['hr_ssi', salt, gas.hashSecret_(PREVIEW_ADMIN_PASSWORD, salt), '0', '', 'company', '상상인', new Date().toISOString()]);
+  // HR 담당자 예시 계정(가상) — 인재경영실 총괄 · 경영진 · 그룹사 HR · 가입 승인 대기
+  const hash = gas.hashSecret_(PREVIEW_ADMIN_PASSWORD, salt);
+  const at = new Date().toISOString();
+  ([
+    ['u-hr', 'hr@ssi.test', '김인사', 'GROUP_HR', '', 'ACTIVE', 'Y', 'all'],
+    ['u-owner', 'owner@ssi.test', '이경영', 'GROUP_OWNER', '', 'ACTIVE', '', 'owner'],
+    ['u-ssi', 'sangsangin@ssi.test', '박담당', 'AFFILIATE_MANAGER', '상상인', 'ACTIVE', '', '상상인'],
+    ['u-new', 'new@ssi.test', '최신청', '', '', 'PENDING', '', '엠아이텍'],
+  ] as const).forEach(([id, email, name, role, company, status, isMaster, req]) => gas.writeUser_({
+    id, email, name, role, company, status, isMaster, permissions: '{}', salt, hash, failCount: '0', lockedUntil: '', createdAt: at, lastLoginAt: '', requestedCompany: req,
+  }));
 
   const start = kstDate(-3);
   const end = kstDate(30);

@@ -27,7 +27,7 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
       <div className="page-head">
         <span className="label">내 진단</span>
         <h1>안녕하세요, {name || '임직원'} 님!</h1>
-        <p className="muted">지금 참여할 수 있는 진단입니다. Group Survey(조직문화·리더십)와 SSI 1on1이 함께 보입니다.</p>
+        <p className="muted">지금 참여할 수 있는 진단입니다.</p>
       </div>
 
       {items === null ? (
@@ -35,8 +35,14 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
       ) : items.length === 0 ? (
         <div className="empty">현재 참여 가능한 진단이 없습니다.</div>
       ) : (
-        <div className="stack s16">
-          {items.map(({ session, targets, general }) => {
+        <div className="stack s32">
+          {([['group', 'Group Survey', '조직문화 · 리더십 진단'], ['1on1', 'SSI 1on1', '1on1 운영 진단 · 익명']] as const).map(([mod, title, sub]) => {
+            const list = items.filter((it) => (isOneOnOne(it.session) ? '1on1' : 'group') === mod);
+            if (!list.length) return null;
+            return (
+          <section key={mod} className="stack s16" aria-labelledby={`dash-${mod}`}>
+            <div className="row" style={{ alignItems: 'baseline', gap: 10 }}><h2 id={`dash-${mod}`} style={{ fontSize: 20 }}>{title}</h2><span className="small faint">{sub}</span></div>
+          {list.map(({ session, targets, general }) => {
             const multi = session.surveyType === '다면';
             const oo = isOneOnOne(session);
             const done = multi ? targets!.filter((t) => t.submitted).length : general?.submitted ? 1 : 0;
@@ -46,7 +52,6 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
                 <div className="row between" style={{ alignItems: 'flex-start' }}>
                   <div className="stack s8" style={{ flex: 1, minWidth: 0 }}>
                     <div className="meta">
-                      <span className="chip line">{oo ? 'SSI 1on1' : 'Group Survey'}</span>
                       <span className="chip acc">{oo ? '익명 진단' : multi ? '다면진단' : session.type}</span>
                       <span className="chip line mono">{fmtDay(session.startDate)} ~ {fmtDay(session.endDate)}</span>
                       <span className="chip mono">{dday(session.endDate)}</span>
@@ -96,6 +101,9 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
                   </div>
                 )}
               </article>
+            );
+          })}
+          </section>
             );
           })}
         </div>

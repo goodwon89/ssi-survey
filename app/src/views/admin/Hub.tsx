@@ -1,122 +1,146 @@
-// SSI Survey 홈 — 기능(모듈) 허브
-import { useEffect, useMemo, useState } from 'react';
+// SSI Survey 홈 — HR 플랫폼 홈과 같은 구성: 인사 · 이번 달 지표 · 업무 카드 · 이번 주 일정 · 계정·권한 관리
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowRight, CalendarRange, MessagesSquare, UserCog, Users } from 'lucide-react';
 import { api, type HubStat } from '../../api';
-import { moduleOf, type Module, type SurveySession } from '../../types';
-import { Icon, fmtDay, todayKST } from '../../ui';
+import { atLeast, MODULE_BRANDS, moduleOf, moduleKey, type Module, type ModuleKey, type StaffUser, type SurveySession } from '../../types';
+import { todayKST } from '../../ui';
 
 interface Props {
+  me: StaffUser;
   sessions: SurveySession[];
-  adminId: string;
-  onOpen: (m: Module, page: 'manage' | 'analysis') => void;
+  users: StaffUser[] | null;
+  onOpen: (m: Module, page: 'manage' | 'analysis' | 'progress') => void;
   onAccounts: () => void;
 }
 
-const MODULES: { id: Module; name: string; desc: string; icon: string; who: string }[] = [
-  { id: 'group', name: 'Group Survey', icon: 'users', who: '그룹 전 임직원',
-    desc: '조직문화 진단과 리더십 다면진단을 운영하고, 회사·조직·리더 단위로 분석합니다.' },
-  { id: '1on1', name: 'SSI 1on1', icon: 'chat', who: '성과관리 진행 그룹사 구성원',
-    desc: '1on1의 일관성과 대화 효과성을 익명으로 진단하고, 팀을 네 유형으로 나눠 맞춤 솔루션을 제시합니다.' },
-];
-
 const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const md = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric', weekday: 'short' });
+type Todo = [string, ReactNode];
 
-export default function Hub({ sessions, adminId, onOpen, onAccounts }: Props) {
+export default function Hub({ me, sessions, users, onOpen, onAccounts }: Props) {
   const [stats, setStats] = useState<HubStat[] | null>(null);
   useEffect(() => { api.hubStats().then(setStats).catch(() => setStats([])); }, [sessions]);
 
+  const hr = me.role === 'GROUP_HR';
+  const affiliate = me.role === 'AFFILIATE_MANAGER';
   const today = todayKST();
-  const dow = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7; // 월=0
-  const mon = addDays(today, -dow), sun = addDays(mon, 6);
-  const live = sessions.filter((s) => s.startDate <= today && today <= s.endDate);
+  const limit = addDays(today, 7);
+  const live = (s: SurveySession) => s.startDate <= today && today <= s.endDate;
   const stat = (id: string) => stats?.find((x) => x.sessionId === id);
   const sum = (list: SurveySession[]) => list.reduce((a, s) => { const x = stat(s.id); return { assigned: a.assigned + (x?.assigned || 0), done: a.done + (x?.done || 0) }; }, { assigned: 0, done: 0 });
-  const liveSum = sum(live);
-  const rate = liveSum.assigned ? Math.round((liveSum.done / liveSum.assigned) * 100) : null;
+  const pct = (a: { assigned: number; done: number }) => (a.assigned ? Math.round((a.done / a.assigned) * 100) : null);
 
+  const liveAll = sessions.filter(live);
   const week = useMemo(() => {
-    const ev: { date: string; kind: '시작' | '마감'; s: SurveySession }[] = [];
+    const ev: { s: SurveySession; date: string; kind: '마감' | '시작' }[] = [];
     sessions.forEach((s) => {
-      if (s.startDate >= mon && s.startDate <= sun) ev.push({ date: s.startDate, kind: '시작', s });
-      if (s.endDate >= mon && s.endDate <= sun) ev.push({ date: s.endDate, kind: '마감', s });
+      if (s.endDate >= today && s.endDate <= limit) ev.push({ s, date: s.endDate, kind: '마감' });
+      if (s.startDate >= today && s.startDate <= limit) ev.push({ s, date: s.startDate, kind: '시작' });
     });
     return ev.sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind, 'ko'));
-  }, [sessions, mon, sun]);
+  }, [sessions, today, limit]);
+  const pending = (users || []).filter((u) => u.status === 'PENDING').length;
 
-  const hello = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'long' }).format(new Date());
+  const card = (m: Module) => {
+    const key: ModuleKey = moduleKey(m);
+    const lv = me.access[key];
+    const mine = sessions.filter((s) => moduleOf(s) === m);
+    const on = mine.filter(live);
+    const ms = sum(on);
+    const latest = [...mine].sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
+    const due = on.filter((s) => s.endDate <= limit).sort((a, b) => a.endDate.localeCompare(b.endDate))[0];
+    const manage = hr && atLeast(lv, 'edit');
+    const canAnalyze = !affiliate && (m === '1on1' ? atLeast(lv, 'view') : hr);
+    const todo: Todo[] = [
+      ['진행 중', on.length ? <b>{on.length}개 회차</b> : '없음'],
+      [affiliate ? '자사 응답률' : '응답률', on.length ? <b>{pct(ms) ?? 0}% <span className="micro">({ms.done.toLocaleString()}/{ms.assigned.toLocaleString()})</span></b> : '—'],
+      ['7일 안 마감', due ? <b style={{ color: 'var(--warn)' }}>{due.title} · {md(due.endDate)}</b> : '없음'],
+      ['최근 회차', latest ? latest.title : '아직 없음'],
+    ];
+    const page: 'manage' | 'analysis' | 'progress' = manage ? 'manage' : canAnalyze && m === '1on1' ? 'analysis' : 'progress';
+    const cta = manage ? (m === '1on1' ? '회차·명단 관리' : '진단 관리') : page === 'analysis' ? '1on1 분석 보기' : affiliate ? '자사 참여 현황 보기' : '참여 현황 보기';
+    return { m, key, todo, cta, page, alert: due ? `마감 ${md(due.endDate)}` : undefined, icon: m === '1on1' ? <MessagesSquare /> : <Users />, canAnalyze, manage };
+  };
+  const cards = (['group', '1on1'] as Module[]).filter((m) => me.access[moduleKey(m)] !== 'none').map(card);
+
+  const who = hr ? '인재경영실' : me.role === 'GROUP_OWNER' ? '그룹 경영진' : `${me.company} HR`;
+  const active = (users || []).filter((u) => u.status === 'ACTIVE');
+  const masters = active.filter((u) => u.isMaster && u.role === 'GROUP_HR');
 
   return (
-    <div className="stack s32 hub">
-      <div className="page-head" style={{ marginBottom: 0 }}>
-        <span className="label">{hello}</span>
-        <h1>안녕하세요, {adminId === 'ssiadmin' ? '인재경영실' : adminId} 님</h1>
-        <p className="muted">SSI Survey에서 그룹 진단을 만들고, 진행 상황을 보고, 결과를 분석합니다.</p>
-      </div>
-
-      <div className="kpis">
-        <div className="kpi"><span className="kpi-l">진행 중인 진단</span><span className="kpi-v">{live.length}<small>개</small></span><span className="tiny faint">전체 {sessions.length}개 회차</span></div>
-        <div className="kpi"><span className="kpi-l">진행 중 응답률</span><span className="kpi-v" style={{ color: 'var(--accent-strong)' }}>{rate == null ? '–' : rate}<small>{rate == null ? '' : '%'}</small></span>
-          {rate != null && <div className="bar"><i style={{ width: `${rate}%` }} /></div>}</div>
-        <div className="kpi"><span className="kpi-l">진행 중 응답</span><span className="kpi-v">{liveSum.done.toLocaleString()}<small>건</small></span><span className="tiny faint">대상 {liveSum.assigned.toLocaleString()}건</span></div>
-        <div className="kpi"><span className="kpi-l">이번 주 일정</span><span className="kpi-v">{week.length}<small>건</small></span><span className="tiny faint">{fmtDay(mon)} ~ {fmtDay(sun)}</span></div>
-      </div>
-
-      <div className="stack s16">
-        <h2>기능</h2>
-        <div className="grid g2" style={{ gap: 16 }}>
-          {MODULES.map((m) => {
-            const mine = sessions.filter((s) => moduleOf(s) === m.id);
-            const on = mine.filter((s) => s.startDate <= today && today <= s.endDate);
-            const ms = sum(on);
-            const latest = [...mine].sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
-            return (
-              <article key={m.id} className="card module-card stack s16">
-                <div className="row between" style={{ alignItems: 'flex-start' }}>
-                  <div className="module-ic" aria-hidden="true"><Icon name={m.icon} /></div>
-                  {on.length > 0 ? <span className="chip ok">진행 중 {on.length}</span> : <span className="chip line">진행 중 없음</span>}
-                </div>
-                <div className="stack s8">
-                  <h3 style={{ fontSize: 20 }}>{m.name}</h3>
-                  <p className="small muted">{m.desc}</p>
-                  <span className="tiny faint">대상: {m.who}</span>
-                </div>
-                <div className="row" style={{ gap: 16 }}>
-                  <span className="small">회차 <b className="mono">{mine.length}</b></span>
-                  {on.length > 0 && <span className="small">응답 <b className="mono">{ms.done}/{ms.assigned}</b> ({ms.assigned ? Math.round((ms.done / ms.assigned) * 100) : 0}%)</span>}
-                  {latest && <span className="small faint">최근: {latest.title}</span>}
-                </div>
-                <div className="btns">
-                  <button className="btn" onClick={() => onOpen(m.id, 'manage')}>{m.id === '1on1' ? '회차·명단 관리' : '진단 관리'}</button>
-                  <button className="btn line" onClick={() => onOpen(m.id, 'analysis')}><Icon name="chart" className="icon sm" />분석</button>
-                </div>
-              </article>
-            );
-          })}
+    <div className="hub stack s24">
+      <div className="home-head">
+        <div>
+          <span className="eyebrow">SSI Survey · {who}</span>
+          <h1>{me.name}님, 안녕하세요</h1>
+        </div>
+        <div className="home-summary" aria-label="오늘 요약">
+          <span className="chip">{new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })}</span>
+          <span className="chip">진행 중 진단 <b>{liveAll.length}</b></span>
+          {hr && pending > 0 && <span className="chip warn">가입 승인 대기 <b>{pending}</b></span>}
         </div>
       </div>
 
-      <div className="stack s16">
-        <h2>이번 주 일정</h2>
-        <div className="card tight">
-          {week.length === 0 ? <div className="empty" style={{ padding: 24 }}>이번 주에 시작하거나 마감하는 진단이 없습니다.</div> : (
-            <div className="list">
-              {week.map((e, i) => (
-                <div key={i} className="list-item" style={{ padding: '12px 14px' }}>
-                  <span className="mono small" style={{ width: 96, flexShrink: 0 }}>{fmtDay(e.date)}</span>
-                  <span className={`chip ${e.kind === '마감' ? 'warn' : 'acc'}`}>{e.kind}</span>
-                  <span className="chip line">{moduleOf(e.s) === '1on1' ? 'SSI 1on1' : 'Group Survey'}</span>
-                  <b className="small grow">{e.s.title}</b>
-                  {e.kind === '마감' && stat(e.s.id) && <span className="small faint mono">{stat(e.s.id)!.done}/{stat(e.s.id)!.assigned}</span>}
-                </div>
-              ))}
+      <div className="pick-head">
+        <h2>사용할 기능을 고르세요</h2>
+        <p className="muted small">두 진단은 대상·문항·공개 원칙이 달라 따로 운영합니다. 고른 기능 안에서 회차 관리·참여 현황·분석을 합니다.</p>
+      </div>
+      <section className="home-grid pick-grid" aria-label="기능 선택">
+        {cards.map((c) => (
+          <article className="mod-card" key={c.m}>
+            <div className="mod-top">
+              <span className="icon-chip" aria-hidden="true">{c.icon}</span>
+              <div className="mod-title"><h2>{MODULE_BRANDS[c.key].name}</h2><span className="mod-sub">{MODULE_BRANDS[c.key].subtitle}</span></div>
+              {c.alert ? <span className="chip warn mod-alert">{c.alert}</span> : <ArrowRight className="mod-go" aria-hidden="true" />}
             </div>
-          )}
-        </div>
-      </div>
+            <p className="desc">{MODULE_BRANDS[c.key].description}</p>
+            <p className="mod-who">{c.m === '1on1' ? '대상: 성과관리 진행 그룹사 구성원 · 완전 익명 · 5명 이상 팀 단위 집계' : '대상: 그룹 전 임직원 · 조직문화 진단 + 리더십 다면진단'}</p>
+            <p className="mod-features">{MODULE_BRANDS[c.key].features}</p>
+            <ul className="todo">{c.todo.map(([l, v]) => <li key={l}><span>{l}</span><span>{v}</span></li>)}</ul>
+            <div className="mod-foot">
+              <button type="button" className="btn mod-cta-btn" onClick={() => onOpen(c.m, c.page)}>{MODULE_BRANDS[c.key].name} 열기<ArrowRight className="icon sm" aria-hidden="true" /></button>
+              <span className="micro">{c.cta}</span>
+            </div>
+          </article>
+        ))}
+        {!cards.length && <div className="empty">아직 열람 권한이 있는 기능이 없습니다. 인재경영실에 권한을 요청해 주세요.</div>}
+      </section>
 
-      <button className="card tight account-bar" onClick={onAccounts}>
-        <span className="row" style={{ gap: 10 }}><Icon name="key" /><b>계정·권한 관리</b><span className="small muted hide-sm">그룹사 담당자 계정 · 임직원 비밀번호 초기화 · 데이터 초기화</span></span>
-        <Icon name="chevron" />
-      </button>
+      <section className="card home-week" aria-labelledby="home-week">
+        <div className="home-week-head">
+          <h2 id="home-week"><CalendarRange aria-hidden="true" />이번 주 진단 일정 <span className="mod-sub">오늘부터 7일</span></h2>
+        </div>
+        {week.length ? (
+          <ul>
+            {week.slice(0, 5).map((e) => (
+              <li key={e.s.id + e.kind}>
+                <button type="button" onClick={() => onOpen(moduleOf(e.s), hr ? 'manage' : 'progress')}>
+                  <span className={`chip${e.kind === '마감' ? ' warn' : ''}`}>{e.kind}</span>
+                  <span className="home-week-date">{md(e.date)}</span>
+                  <span className="home-week-title">{e.s.title} <span className="micro">{moduleOf(e.s) === '1on1' ? 'SSI 1on1' : 'Group Survey'}</span></span>
+                  {stat(e.s.id) && <span className="micro">{stat(e.s.id)!.done}/{stat(e.s.id)!.assigned}</span>}
+                  <ArrowRight aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+            {week.length > 5 && <li className="home-week-more">외 {week.length - 5}건</li>}
+          </ul>
+        ) : <p className="home-week-empty">앞으로 7일 안에 시작하거나 마감하는 진단이 없습니다.</p>}
+      </section>
+
+      {hr && (
+        <section className="card home-admin" aria-labelledby="home-admin">
+          <span className="icon-chip" aria-hidden="true"><UserCog /></span>
+          <h2 id="home-admin">계정·권한 관리{!me.access.master && <span className="chip" style={{ marginLeft: 8 }}>조회 전용</span>}</h2>
+          <ul className="home-admin-stats">
+            <li>가입 승인 대기 {pending ? <span className="chip warn">{pending}명</span> : <b>0명</b>}</li>
+            <li>활성 계정 <b>{active.length}명</b></li>
+            <li>총괄관리자 {masters.length ? <b>{masters.map((m) => m.name).join(', ')}</b> : <span className="chip warn">미지정</span>}</li>
+            <li>그룹사 HR <b>{active.filter((u) => u.role === 'AFFILIATE_MANAGER').length}명</b></li>
+          </ul>
+          <button type="button" className="btn sm" onClick={onAccounts}>{me.access.master ? '관리 열기' : '보기'}<ArrowRight className="icon sm" aria-hidden="true" /></button>
+        </section>
+      )}
     </div>
   );
 }
