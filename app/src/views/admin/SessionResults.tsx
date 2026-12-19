@@ -3,7 +3,8 @@ import { api, ApiError } from '../../api';
 import { exportIncomplete, exportResults, MULTI_RULE } from '../../excel';
 import * as XLSX from 'xlsx';
 import type { Assignment, SubmissionKey, SurveySession } from '../../types';
-import { Icon, useUI } from '../../ui';
+import { Icon, dday, fmtDay, useUI } from '../../ui';
+import { daysLeft } from '../../types';
 import { withMeta } from '../../seed';
 import { isOneOnOne } from '../../oneonone';
 
@@ -165,7 +166,7 @@ export default function SessionResults({ session, assignments, setAssignments, o
       <section className="card admin-section stack s24">
         <div className="row between" style={{ alignItems: 'flex-start' }}>
           <div className="stack s8">
-            <div className="row"><h2>{session.title} - 참여 현황</h2><span className="chip acc">{oo ? 'SSI 1on1' : multi ? '다면진단' : '일반진단'}</span></div>
+            <div className="row"><h2>{session.title} · 참여 현황</h2><span className="chip line mono">{fmtDay(session.startDate)} ~ {fmtDay(session.endDate)} · {dday(session.endDate)}</span><span className="chip acc">{oo ? 'SSI 1on1' : multi ? '다면진단' : '일반진단'}</span></div>
             <p className="small faint">{oo ? '1on1 진단은 응답 내용과 참여자를 따로 저장합니다. 이 화면은 누가 참여했는지만 보여 주며, 응답 내용은 [SSI 1on1 분석]에서 5명 이상 단위로만 봅니다.' : '새로고침을 누르면 최신 제출 현황을 불러옵니다.'}</p>
           </div>
           <div className="btns">
@@ -183,6 +184,8 @@ export default function SessionResults({ session, assignments, setAssignments, o
               <div className="kpi"><span className="kpi-l">배정 대상 건수</span><span className="kpi-v">{total}<small>건</small></span></div>
             </div>
 
+            {incompleteAll.length > 0 && <RemindPanel session={session} pending={incompleteAll} group={group} companyView={!!companyView} />}
+
             {multi && (
               <div className="stack s16">
                 <div className="row between">
@@ -198,7 +201,7 @@ export default function SessionResults({ session, assignments, setAssignments, o
                     <button className="btn xs line" onClick={downloadCoverage}><Icon name="download" className="icon sm" />엑셀</button>
                   </div>
                 </div>
-                <div className="tbl-wrap" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                <div className="tbl-wrap" style={{ maxHeight: 360, overflowY: 'auto' }} tabIndex={0} role="region" aria-label="피진단자별 다면 기준 현황 표">
                   <table>
                     <thead><tr><th>피진단자</th><th>그룹사</th><th>상태</th><th className="r">본인</th><th className="r">상사</th><th className="r">동료</th><th className="r">구성원</th></tr></thead>
                     <tbody>
@@ -222,8 +225,8 @@ export default function SessionResults({ session, assignments, setAssignments, o
             <div className="stack s16">
               <div className="row between">
                 <div className="stack s8">
-                  <b className="row" style={{ gap: 6 }}><Icon name="building" className="icon sm" />그룹사별 진행 현황 (클릭 시 하단 상세조회 필터링)</b>
-                  <p className="small faint">진행률 표시 및 회사 카드 클릭 시 하단 대상 직원 목록이 실시간 변동됩니다.</p>
+                  <b className="row" style={{ gap: 6 }}><Icon name="building" className="icon sm" />그룹사별 진행 현황</b>
+                  <p className="small faint">회사 카드를 누르면 아래 명단이 그 회사로 좁혀집니다.</p>
                 </div>
                 <button className={`btn sm ${group === '전체' ? '' : 'line'}`} onClick={() => { setGroup('전체'); setQ(''); }}>전체 그룹사 보기</button>
               </div>
@@ -246,23 +249,23 @@ export default function SessionResults({ session, assignments, setAssignments, o
               <div className="row between">
                 <div className="stack s8">
                   <b className="row" style={{ gap: 8 }}>{group === '전체' ? '전체 그룹사' : group} 직원 현황 <span className="chip">{view.length}명 검색됨</span></b>
-                  <p className="small faint">이름, 부서, 피진단자 성명 등으로 빠르게 검색할 수 있습니다.</p>
+                  <p className="small faint">이름, 부서, 평가 대상 이름으로 찾을 수 있습니다.</p>
                 </div>
                 <div style={{ width: 260, maxWidth: '100%' }}>
-                  <input type="search" aria-label="직원 검색" value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름, 부서, 피진단자 검색..." />
+                  <input type="search" aria-label="직원 검색" value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름, 부서, 평가 대상" />
                 </div>
               </div>
               <div className="grid g2">
                 <div className="stack s8">
                   <div className="row between"><b className="row" style={{ gap: 6 }}><span className="dot ok" />참여 완료자 ({vDone.length}명)</b><span className="chip ok">완료</span></div>
-                  <div className="scroll-box list" style={{ maxHeight: 520 }}>
+                  <div className="scroll-box list" style={{ maxHeight: 520 }} tabIndex={0} role="region" aria-label="참여 완료자 목록">
                     {vDone.map((a) => <Person key={keyOf(a)} a={a} done />)}
                     {!vDone.length && <div className="empty">참여 완료자가 없습니다.</div>}
                   </div>
                 </div>
                 <div className="stack s8">
                   <div className="row between"><b className="row" style={{ gap: 6 }}><span className="dot bad" />미참여자 ({vTodo.length}명)</b><span className="chip bad">미완료</span></div>
-                  <div className="scroll-box list" style={{ maxHeight: 520 }}>
+                  <div className="scroll-box list" style={{ maxHeight: 520 }} tabIndex={0} role="region" aria-label="미참여자 목록">
                     {vTodo.map((a) => <Person key={keyOf(a)} a={a} done={false} />)}
                     {!vTodo.length && <div className="empty" style={{ color: 'var(--ok)' }}>해당 그룹사는 배정된 모든 인원이 완료했습니다.</div>}
                   </div>
@@ -273,5 +276,48 @@ export default function SessionResults({ session, assignments, setAssignments, o
         )}
       </section>
     </>
+  );
+}
+
+/** 미참여자 독려: 문구 복사(메신저·메일), 명단 복사, 인재경영실은 명단의 이메일로 바로 발송 */
+function RemindPanel({ session, pending, group, companyView }: { session: SurveySession; pending: Assignment[]; group: string; companyView: boolean }) {
+  const ui = useUI();
+  const left = daysLeft(session.endDate);
+  const people = [...new Map(pending.filter((a) => group === '전체' || (a.그룹사명 || '미지정') === group).map((a) => [a.사번, a])).values()];
+  const url = typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
+  const def = `{이름}님, 안녕하세요. 그룹 인재경영실입니다.\n\n「${session.title}」 응답 마감이 ${fmtDay(session.endDate)}${left >= 0 ? `(${left === 0 ? '오늘' : `${left}일 남음`})` : ''}입니다. 아직 참여 기록이 없어 안내드립니다.\n\n참여: ${url}\n(그룹사 선택 → 사번 → 비밀번호 또는 생년월일 6자리)\n\n응답은 통계로만 보고하며, 응답 때문에 불이익을 받는 일은 없습니다. 10분 정도 걸립니다.`;
+  const [body, setBody] = useState(def);
+  const [subject, setSubject] = useState(`[${session.title}] 마감 전 참여 부탁드립니다`);
+  const [info, setInfo] = useState<{ pending: number; withEmail: number; quota: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const scope = group === '전체' ? undefined : group;
+  const copy = async (t: string, msg: string) => { try { await navigator.clipboard.writeText(t); ui.toast(msg); } catch { ui.alert('복사하지 못했습니다', '브라우저가 복사를 막았습니다. 글을 직접 선택해 복사해 주세요.'); } };
+  const check = async () => { setBusy(true); try { setInfo(await api.remindMail({ sessionId: session.id, company: scope, dryRun: true })); } catch (e) { ui.alert('확인하지 못했습니다', (e as Error).message); } finally { setBusy(false); } };
+  const send = async () => {
+    if (!info) return;
+    const ok = await ui.confirm({ title: '독려 메일 보내기', message: `${scope || '전체 그룹사'} 미참여자 ${info.pending}명 중 이메일이 있는 ${info.withEmail}명에게 메일을 보냅니다.\n보내는 사람은 Apps Script를 배포한 계정이며, 보낸 뒤에는 거둘 수 없습니다.`, confirmText: `${info.withEmail}명에게 보내기`, cancelText: '취소' });
+    if (!ok) return;
+    setBusy(true);
+    try { const r = await api.remindMail({ sessionId: session.id, company: scope, subject, body }); ui.alert('보냈습니다', `${r.sent}명에게 메일을 보냈습니다.${r.skipped ? ` 이메일이 없는 ${r.skipped}명은 문구를 복사해 따로 안내해 주세요.` : ''}`); setInfo(null); }
+    catch (e) { ui.alert('보내지 못했습니다', (e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <details className="remind card tight" open={left >= 0 && left <= 3}>
+      <summary><Icon name="chat" className="icon sm" />미참여자 독려 <span className="chip warn">{people.length}명{scope ? ` · ${scope}` : ''}</span>{left >= 0 && left <= 3 && <span className="chip bad">마감 {left === 0 ? '오늘' : `${left}일 전`}</span>}</summary>
+      <div className="stack s12" style={{ marginTop: 12 }}>
+        {!companyView && <div className="field"><label htmlFor="rm-s">메일 제목</label><input id="rm-s" type="text" value={subject} onChange={(e) => setSubject(e.target.value)} /></div>}
+        <div className="field"><label htmlFor="rm-b">안내 문구</label><span className="help">{'{이름}'}은 받는 사람 이름으로 바뀝니다. 메신저에 붙일 때는 직접 고쳐 주세요.</span>
+          <textarea id="rm-b" rows={8} value={body} onChange={(e) => setBody(e.target.value)} /></div>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn sm line" onClick={() => copy(body.replace(/\{이름\}님, /g, ''), '안내 문구를 복사했습니다.')}>문구 복사</button>
+          <button className="btn sm line" onClick={() => copy(people.map((a) => `${a.이름}\t${a.사번}\t${a.그룹사명 || ''}\t${a.팀 || ''}`).join('\n'), `미참여자 ${people.length}명을 복사했습니다.`)}>미참여자 명단 복사</button>
+          {!companyView && (info
+            ? <><span className="small">이메일 있음 <b>{info.withEmail}</b>/{info.pending}명 · 오늘 남은 발송 {info.quota}통</span><button className="btn sm" onClick={send} disabled={busy || !info.withEmail}>메일 보내기</button></>
+            : <button className="btn sm" onClick={check} disabled={busy}>메일 대상 확인</button>)}
+        </div>
+        {!companyView && <p className="tiny faint">메일은 명단의 [이메일] 열이 있는 사람에게만 갑니다. 하루 발송 한도는 Google 계정에 따라 100~1,500통입니다.</p>}
+      </div>
+    </details>
   );
 }

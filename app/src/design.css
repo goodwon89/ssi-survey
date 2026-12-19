@@ -1,11 +1,11 @@
 /* DESIGN.md 부록 A — 그대로 복사 (수정 금지) */
 /* ===== 토큰 ===== */
 :root{
-  --ink:#1C1917; --accent:#00A7A7; --accent-strong:#00807F; --accent-tint:#00A7A714;
+  --ink:#1C1917; --accent:#00A7A7; --accent-strong:#00736F; --accent-tint:#00A7A714;
   --text-2:#57534D; --text-3:#79716B; --subtle:#EFEEED; --bg:#FAFAF9; --surface:#FFFFFF;
   --border:#DEE5E5; --border-2:#E7E5E4; --link:#0077CC;
   --btn-bg:#1C1917; --btn-fg:#FFFFFF; --overlay:#FAFAF9E6;
-  --ok:#00806B; --ok-tint:#00987E14; --warn:#9A5B00; --warn-tint:#C8860014; --bad:#B4111B; --bad-tint:#D3111D12;
+  --ok:#00705E; --ok-tint:#00987E14; --warn:#9A5B00; --warn-tint:#C8860014; --bad:#B4111B; --bad-tint:#D3111D12;
   --shadow:0 1px 2px 0 rgba(0,0,0,.1);
   --font:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
   --r-pill:99px; --r-card:16px; --r-md:8px; --r-sm:4px;

@@ -2,16 +2,18 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { DashboardItem } from '../types';
 import { isOneOnOne } from '../oneonone';
-import { Icon, Paragraphs, dday, fmtDay, useUI } from '../ui';
+import { Icon, dday, fmtDay, useUI } from '../ui';
+import { draftCount } from '../drafts';
 
 export interface StartTarget { empId: string; name: string; relation: string; position?: string }
 interface Props {
   name: string;
+  empId: string;
   onStart: (sessionId: string, target: StartTarget | null) => void;
   onAuthLost: () => void;
 }
 
-export default function Dashboard({ name, onStart, onAuthLost }: Props) {
+export default function Dashboard({ name, empId, onStart, onAuthLost }: Props) {
   const ui = useUI();
   const [items, setItems] = useState<DashboardItem[] | null>(null);
 
@@ -22,18 +24,23 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const Act = ({ sessionId, t, block, small }: { sessionId: string; t: StartTarget | null; block?: boolean; small?: boolean }) => {
+    const n = draftCount(empId, sessionId, t?.empId, t?.relation);
+    return <button className={`btn ${small ? 'sm' : ''} ${block ? 'block' : ''} ${n ? 'line' : ''}`} onClick={() => onStart(sessionId, t)}>{n ? `이어서 작성 (${n}문항 저장됨)` : '시작하기'}</button>;
+  };
+
   return (
     <>
       <div className="page-head">
         <span className="label">내 진단</span>
         <h1>안녕하세요, {name || '임직원'} 님!</h1>
-        <p className="muted">지금 참여할 수 있는 진단입니다.</p>
+        <p className="muted">{items && items.length ? (() => { const n = items.reduce((a, it) => a + (it.targets ? it.targets.filter((t) => !t.submitted).length : it.general?.submitted ? 0 : 1), 0); return n ? `남은 진단 ${n}건이 있습니다.` : '모든 진단에 참여하셨습니다. 감사합니다.'; })() : '지금 참여할 수 있는 진단입니다.'}</p>
       </div>
 
       {items === null ? (
         <div className="empty">불러오는 중…</div>
       ) : items.length === 0 ? (
-        <div className="empty">현재 참여 가능한 진단이 없습니다.</div>
+        <div className="empty stack s8"><b>지금 참여할 진단이 없습니다.</b><span className="small faint">진단이 열리면 소속 그룹사 HR이나 인재경영실에서 안내드립니다.</span></div>
       ) : (
         <div className="stack s32">
           {([['group', 'Group Survey', '조직문화 · 리더십 진단'], ['1on1', 'SSI 1on1', '1on1 운영 진단 · 익명']] as const).map(([mod, title, sub]) => {
@@ -62,17 +69,16 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
                     <div className="hide-sm">
                       {general?.submitted
                         ? <span className="chip ok"><Icon name="check" className="icon sm" />참여 완료</span>
-                        : <button className="btn" onClick={() => onStart(session.id, null)}>진단 시작하기</button>}
+                        : <Act sessionId={session.id} t={null} />}
                     </div>
                   )}
                 </div>
-                <Paragraphs text={session.description} className="muted small" />
-                {oo && <p className="small"><Icon name="shield" className="icon sm" /> 응답은 사번·이름과 분리해 저장하고, 5명 이상 모인 팀 단위로만 집계합니다. 평가에는 쓰지 않습니다.</p>}
+                <p className="small muted"><Icon name="shield" className="icon sm" /> {oo ? '응답은 사번·이름과 분리해 저장하고, 5명 이상 모인 팀 단위로만 집계합니다. 평가에는 쓰지 않습니다.' : '응답은 통계로만 보고하며, 응답 때문에 불이익을 받는 일은 없습니다.'}</p>
 
                 {multi && (
                   <div className="stack s8">
                     <div className="row between">
-                      <span className="flabel">내가 진행해야 할 다면 진단 목록 ({targets!.length}건)</span>
+                      <span className="flabel">평가할 리더 {targets!.length}명</span>
                       <span className="small faint mono">{done}/{total} 완료</span>
                     </div>
                     <div className="bar" aria-hidden="true"><i style={{ width: `${(done / total) * 100}%` }} /></div>
@@ -86,7 +92,7 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
                           </div>
                           {t.submitted
                             ? <span className="chip ok"><Icon name="check" className="icon sm" />참여 완료</span>
-                            : <button className="btn sm" onClick={() => onStart(session.id, t)}>진단 시작하기</button>}
+                            : <Act sessionId={session.id} t={t} small />}
                         </div>
                       ))}
                     </div>
@@ -97,7 +103,7 @@ export default function Dashboard({ name, onStart, onAuthLost }: Props) {
                   <div className="show-sm-only">
                     {general?.submitted
                       ? <span className="chip ok"><Icon name="check" className="icon sm" />참여 완료</span>
-                      : <button className="btn block" onClick={() => onStart(session.id, null)}>진단 시작하기</button>}
+                      : <Act sessionId={session.id} t={null} block />}
                   </div>
                 )}
               </article>

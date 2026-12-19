@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { api, ApiError, type SnapshotMeta } from '../../api';
 import { ANALYSIS_RULES, compareYears, orgLabel, runAnalysis, unmatchedOrgs, type AnalysisResult, type LeaderRow, type OrgLink, type TrendRow } from '../../analysis';
@@ -7,6 +7,7 @@ import { convertLegacyRows, dedupeResults, type LegacyFileReport } from '../../l
 import { PRESETS, withMeta } from '../../seed';
 import { GROUP_COMPANIES, type Assignment, type SurveyResult, type SurveySession } from '../../types';
 import { Icon, useUI } from '../../ui';
+import { ShareBar } from './SharedResults';
 
 interface Props {
   sessions: SurveySession[];
@@ -29,6 +30,7 @@ interface Bundle {
   v: 1; res: AnalysisResult; alt: AnalysisResult | null; prev: AnalysisResult | null; links: OrgLink[]; prevLabel: string;
   snapshot?: { id: string; label: string; createdAt: string };
 }
+const ALL = '__ALL__:';
 const linkKey = (b: Bundle) => `v2v-orglinks:${b.prev?.cultureSession?.id || ''}>${b.res.cultureSession?.id || ''}`;
 const loadLinks = (k: string): OrgLink[] => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
 const saveLinks = (k: string, v: OrgLink[]) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 */ } };
@@ -59,6 +61,8 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
   useEffect(() => { api.listSnapshots().then(setSnaps).catch(() => setSnaps([])); }, []);
 
   const trend = useMemo(() => (b?.prev ? compareYears(b.prev, b.res, b.links) : null), [b]);
+  // 화면을 열면 가장 최근 진단으로 바로 계산(버튼을 누르지 않아도 결과가 보이게)
+  const autoRan = useRef(false);
 
   const fetchPair = async (cid: string, lid: string) => {
     const cs = sessions.find((s) => s.id === cid), ls = sessions.find((s) => s.id === lid);
@@ -80,6 +84,12 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
     } catch (e) { ui.alert('오류', e instanceof ApiError ? e.message : `분석 중 오류가 발생했습니다: ${(e as Error).message}`); }
     finally { setBusy(''); }
   };
+
+  useEffect(() => {
+    if (autoRan.current || b || busy || (!cId && !lId)) return;
+    autoRan.current = true;
+    run();
+  }, [cId, lId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setLinks = (links: OrgLink[]) => {
     if (!b) return;
@@ -132,6 +142,7 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
   const reportLeader = res && report ? res.leaders.find((l) => l.empId === report) : null;
 
   if (res && reportLeader) return <LeaderReport r={res} l={reportLeader} onClose={() => setReport(null)} />;
+  if (res && report?.startsWith(ALL)) return <LeaderBatch r={res} co={report.slice(ALL.length)} onClose={() => setReport(null)} />;
 
   return (
     <>
@@ -139,10 +150,10 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
         <div className="row between">
           <div className="stack s8">
             <h2 className="row" style={{ gap: 8 }}><Icon name="chart" />분석할 진단</h2>
-            <p className="small faint">조직문화와 리더십 진단을 고르면 '26 보고서와 같은 산식으로 계산합니다. 한쪽만 골라도 됩니다. 계산은 이 브라우저 안에서만 합니다.</p>
+            <p className="small faint">최근 진단으로 자동 계산합니다. 회차·범위를 바꾸면 [다시 계산]을 눌러 주세요. 산식은 '26 보고서와 같고, 계산은 이 브라우저 안에서만 합니다.</p>
           </div>
           <div className="btns">
-            <button className="btn sm" onClick={run} disabled={!!busy}><Icon name="chart" className="icon sm" />분석 실행</button>
+            <button className="btn sm" onClick={run} disabled={!!busy}><Icon name="refresh" className="icon sm" />{b ? '다시 계산' : '분석 실행'}</button>
             <button className="btn sm line" onClick={() => b && exportAnalysis(b.res, trend, b.prevLabel, b.alt, b.snapshot?.label)} disabled={!b || !!busy}><Icon name="download" className="icon sm" />분석 엑셀 다운로드</button>
           </div>
         </div>
@@ -174,6 +185,7 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
             <button className="btn sm line" onClick={saveSnap} disabled={!b || !!b.snapshot || !!busy}><Icon name="file" className="icon sm" />지금 결과를 스냅샷으로 저장</button>
           </div>
         </div>
+        <ShareBar kind="group" snapshots={snaps} />
         {busy && <div className="empty">{busy}</div>}
       </section>
 
@@ -462,9 +474,18 @@ function Orgs({ r }: { r: AnalysisResult }) {
 /* ---------- 리더별 ---------- */
 function Leaders({ r, onReport }: { r: AnalysisResult; onReport: (id: string) => void }) {
   const { view, bar } = useFilter(r.leaders, (l) => l.co, (l) => `${l.name} ${l.empId} ${l.hq} ${l.team}`);
+  const cos = [...new Set(r.leaders.map((l) => l.co).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+  const [bco, setBco] = useState('');
   return (
     <div className="stack s16">
       {bar}
+      <div className="row no-print" style={{ gap: 8 }}>
+        <select aria-label="일괄 인쇄 범위" value={bco} onChange={(e) => setBco(e.target.value)} style={{ width: 200 }}>
+          <option value="">전체 리더({r.leaders.length}명)</option>
+          {cos.map((c) => <option key={c} value={c}>{c} ({r.leaders.filter((l) => l.co === c).length}명)</option>)}
+        </select>
+        <button className="btn sm line" onClick={() => onReport(ALL + bco)} disabled={!r.leaders.length}><Icon name="file" className="icon sm" />리더 리포트 일괄 인쇄</button>
+      </div>
       <div className="tbl-wrap" style={{ maxHeight: 560, overflowY: 'auto' }}><table>
         <thead><tr><th>리더</th><th>소속</th><th className="r">본인</th><th className="r">상사</th><th className="r">동료</th><th className="r">구성원</th><th className="r">타인 종합</th><th className="r">추천</th><th className="r">Gap</th><th>자기인식</th><th className="r">회사 내 순위</th><th className="r">그룹 백분위</th></tr></thead>
         <tbody>{view.map((l) => (
@@ -635,7 +656,21 @@ function Checks({ r }: { r: AnalysisResult }) {
 }
 
 /* ---------- 리더 개인 리포트(인쇄용) ---------- */
-function LeaderReport({ r, l, onClose }: { r: AnalysisResult; l: LeaderRow; onClose: () => void }) {
+function LeaderBatch({ r, co, onClose }: { r: AnalysisResult; co: string; onClose: () => void }) {
+  const list = r.leaders.filter((l) => !co || l.co === co);
+  return (
+    <div className="stack s16 print-batch">
+      <div className="row between no-print">
+        <button className="back" onClick={onClose}><Icon name="back" className="icon sm" />분석 결과로 돌아가기</button>
+        <div className="row"><span className="small faint">{co || '전체'} · {list.length}명 · 한 명당 한 쪽씩 인쇄됩니다</span>
+          <button className="btn sm" onClick={() => window.print()}><Icon name="download" className="icon sm" />모두 인쇄 · PDF로 저장</button></div>
+      </div>
+      {list.map((l) => <LeaderReport key={l.empId} r={r} l={l} onClose={onClose} batch />)}
+    </div>
+  );
+}
+
+function LeaderReport({ r, l, onClose, batch }: { r: AnalysisResult; l: LeaderRow; onClose: () => void; batch?: boolean }) {
   const same = r.leaders.filter((x) => x.co === l.co);
   const avg = (list: LeaderRow[], f: (x: LeaderRow) => number | null) => { const v = list.map(f).filter((x): x is number => x !== null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   const areas: [string, (x: LeaderRow) => number | null][] = [
@@ -652,10 +687,10 @@ function LeaderReport({ r, l, onClose }: { r: AnalysisResult; l: LeaderRow; onCl
   const qLine = (i: typeof items[number]) => <li key={i.qid}><span className="tiny faint">{i.q.area} · {i.q.factor}</span><br />{i.q.text}<span className="mono small"> — 타인 {f2(i.others)}{i.self !== null ? ` · 본인 ${i.self}` : ''}</span></li>;
   return (
     <div className="stack s16">
-      <div className="row between no-print">
+      {!batch && <div className="row between no-print">
         <button className="back" onClick={onClose}><Icon name="back" className="icon sm" />분석 결과로 돌아가기</button>
         <button className="btn sm" onClick={() => window.print()}><Icon name="download" className="icon sm" />인쇄 · PDF로 저장</button>
-      </div>
+      </div>}
       <article className="card pad-lg stack s24 print-report">
         <header className="stack s8">
           <span className="label">대외비 · 리더십 다면진단 개인 리포트</span>
@@ -729,7 +764,7 @@ function LegacyImport({ sessions, setSessions }: { sessions: SurveySession[]; se
 
   const pick = async (files: FileList | null) => {
     if (!files?.length) return;
-    if (!key.trim()) return ui.alert('알림', '진단 키를 먼저 입력해 주세요.');
+    if (!key.trim()) return ui.alert('알림', '회차 코드를 먼저 입력해 주세요.');
     const s = target();
     if (existing && (existing.surveyType === '다면') !== (type === '리더십')) return ui.alert('알림', `${key}는 ${existing.surveyType} 진단입니다. 유형을 맞춰 주세요.`);
     const all: SurveyResult[] = [], reps: LegacyFileReport[] = [], w: string[] = [];
@@ -740,7 +775,7 @@ function LegacyImport({ sessions, setSessions }: { sessions: SurveySession[]; se
         if (!rows.length) { w.push(`${f.name}: 데이터가 없습니다.`); continue; }
         const multi = Object.keys(rows[0]).includes('피진단자 사번');
         if (multi !== (type === '리더십')) { w.push(`${f.name}: ${multi ? '다면' : '일반'} 진단 파일이라 건너뜁니다.`); continue; }
-        if (rows.some((r) => String(r['직책']).includes('CEO'))) w.push(`${f.name}: 그룹 CEO 응답이 들어 있습니다. 다른 리더와 섞지 않으려면 별도 진단 키(예: L2026C)로 가져오세요.`);
+        if (rows.some((r) => String(r['직책']).includes('CEO'))) w.push(`${f.name}: 그룹 CEO 응답이 들어 있습니다. 다른 리더와 섞지 않으려면 별도 회차 코드(예: L2026C)로 가져오세요.`);
         const { results: rs, report } = convertLegacyRows(rows, s, f.name);
         all.push(...rs); reps.push(report);
       }
@@ -752,10 +787,10 @@ function LegacyImport({ sessions, setSessions }: { sessions: SurveySession[]; se
   const doImport = async () => {
     const s = target();
     if (!s.title) return ui.alert('알림', '진단 제목을 입력해 주세요.');
-    const ok = await ui.confirm({ title: '지난 진단 가져오기', message: `${s.id} · ${s.title}에 응답 ${results.length}건을 넣습니다.${existing ? '' : '\n진단 세션을 새로 만듭니다(종료된 기간이라 임직원 화면에는 보이지 않습니다).'}\n이미 있는 응답은 건너뜁니다.`, confirmText: '가져오기', cancelText: '취소' });
+    const ok = await ui.confirm({ title: '지난 진단 가져오기', message: `${s.id} · ${s.title}에 응답 ${results.length}건을 넣습니다.${existing ? '' : '\n회차를 새로 만듭니다(종료된 기간이라 임직원 화면에는 보이지 않습니다).'}\n이미 있는 응답은 건너뜁니다.`, confirmText: '가져오기', cancelText: '취소' });
     if (!ok) return;
     try {
-      if (!existing) { setProgress('진단 세션을 만드는 중…'); setSessions(await api.saveSession(s)); }
+      if (!existing) { setProgress('회차를 만드는 중…'); setSessions(await api.saveSession(s)); }
       let added = 0, skipped = 0;
       for (let i = 0; i < results.length; i += 400) {
         setProgress(`가져오는 중… ${Math.min(i + 400, results.length)}/${results.length}`);
@@ -770,12 +805,12 @@ function LegacyImport({ sessions, setSessions }: { sessions: SurveySession[]; se
 
   return (
     <details className="card admin-section an-import">
-      <summary className="row between"><b className="row" style={{ gap: 8 }}><Icon name="upload" />지난 진단 결과 가져오기</b><span className="small faint">예전 플랫폼 결과 엑셀('26) → 지난 진단 세션</span></summary>
+      <summary className="row between"><b className="row" style={{ gap: 8 }}><Icon name="upload" />지난 진단 결과 가져오기</b><span className="small faint">예전 플랫폼 결과 엑셀('26) → 지난 회차</span></summary>
       <div className="stack s16" style={{ marginTop: 16 }}>
         <p className="small faint">예전 플랫폼에서 내려받은 결과 엑셀을 그대로 올리면 됩니다. 엠아이텍·바스노바 '26 파일(핵심가치 13문항)은 핵심가치 응답만 비우고 나머지를 같은 문항으로 옮깁니다. 같은 응답을 다시 올려도 두 번 들어가지 않습니다.</p>
         <div className="grid g4 an-pick">
           <div className="field"><label htmlFor="li-t">유형</label><select id="li-t" value={type} onChange={(e) => changeType(e.target.value as '조직문화' | '리더십')}><option>조직문화</option><option>리더십</option></select></div>
-          <div className="field"><label htmlFor="li-k">진단 키</label><input id="li-k" type="text" value={key} onChange={(e) => setKey(e.target.value.toUpperCase())} />{existing && <span className="help">이미 있는 세션에 추가합니다.</span>}</div>
+          <div className="field"><label htmlFor="li-k">회차 코드</label><input id="li-k" type="text" value={key} onChange={(e) => setKey(e.target.value.toUpperCase())} />{existing && <span className="help">이미 있는 회차에 추가합니다.</span>}</div>
           <div className="field"><label htmlFor="li-n">제목</label><input id="li-n" type="text" value={existing ? existing.title : title} disabled={!!existing} onChange={(e) => setTitle(e.target.value)} /></div>
           <div className="field"><label htmlFor="li-d">진단 기간</label><div className="an-dates"><input id="li-d" type="date" value={existing ? existing.startDate : start} disabled={!!existing} onChange={(e) => setStart(e.target.value)} /><input type="date" aria-label="종료일" value={existing ? existing.endDate : end} disabled={!!existing} onChange={(e) => setEnd(e.target.value)} /></div></div>
         </div>
@@ -798,5 +833,36 @@ function LegacyImport({ sessions, setSessions }: { sessions: SurveySession[]; se
         )}
       </div>
     </details>
+  );
+}
+
+/** 경영진·그룹사 HR용: 인재경영실이 공유한 스냅샷을 읽기 전용으로 */
+export function SharedAnalysis({ json, label }: { json: string; label: string }) {
+  const b = useMemo(() => JSON.parse(json) as Bundle, [json]);
+  const res = b.res;
+  const trend = useMemo(() => (b.prev ? compareYears(b.prev, b.res, b.links) : null), [b]);
+  const [tab, setTab] = useState<Tab>('요약');
+  const [report, setReport] = useState<string | null>(null);
+  const tabs: Tab[] = ['요약', '회사별', '가설 검증', '핵심 문항', '예외·자기인식', '조직별', '리더별', '서술형', '인구통계', ...(trend ? (['전년 대비'] as Tab[]) : [])];
+  const reportLeader = report ? res.leaders.find((l) => l.empId === report) : null;
+  if (reportLeader) return <LeaderReport r={res} l={reportLeader} onClose={() => setReport(null)} />;
+  if (report?.startsWith(ALL)) return <LeaderBatch r={res} co={report.slice(ALL.length)} onClose={() => setReport(null)} />;
+  return (
+    <section className="card admin-section stack s16">
+      <div className="banner info small"><b>{label}</b> · {res.cultureSession?.title || '조직문화 없음'} · {res.leaderSession?.title || '리더십 없음'} · 범위 {res.company || '그룹 전체'}{b.prev ? ` · 비교 ${b.prevLabel}` : ''}</div>
+      <div className="tabs" role="tablist" aria-label="분석 결과">
+        {tabs.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
+      </div>
+      {tab === '요약' && <Summary r={res} alt={b.alt} />}
+      {tab === '회사별' && <Companies r={res} />}
+      {tab === '가설 검증' && <Hypotheses r={res} />}
+      {tab === '핵심 문항' && <Drivers r={res} />}
+      {tab === '예외·자기인식' && <Exceptions r={res} />}
+      {tab === '조직별' && <Orgs r={res} />}
+      {tab === '리더별' && <Leaders r={res} onReport={setReport} />}
+      {tab === '서술형' && <Texts r={res} onReport={setReport} />}
+      {tab === '인구통계' && <Demo r={res} />}
+      {tab === '전년 대비' && trend && b.prev && <Trend rows={trend} label={b.prevLabel} prev={b.prev} cur={res} links={b.links} setLinks={() => {}} locked />}
+    </section>
   );
 }

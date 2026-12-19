@@ -9,6 +9,7 @@ interface Props {
   me: StaffUser;
   sessions: SurveySession[];
   users: StaffUser[] | null;
+  errors24h?: number;
   onOpen: (m: Module, page: 'manage' | 'analysis' | 'progress') => void;
   onAccounts: () => void;
 }
@@ -17,7 +18,8 @@ const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T00:00:00
 const md = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric', weekday: 'short' });
 type Todo = [string, ReactNode];
 
-export default function Hub({ me, sessions, users, onOpen, onAccounts }: Props) {
+export default function Hub({ me, sessions: all, users, errors24h = 0, onOpen, onAccounts }: Props) {
+  const sessions = useMemo(() => all.filter((s) => !s.archived), [all]);
   const [stats, setStats] = useState<HubStat[] | null>(null);
   useEffect(() => { api.hubStats().then(setStats).catch(() => setStats([])); }, [sessions]);
 
@@ -50,15 +52,15 @@ export default function Hub({ me, sessions, users, onOpen, onAccounts }: Props) 
     const latest = [...mine].sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
     const due = on.filter((s) => s.endDate <= limit).sort((a, b) => a.endDate.localeCompare(b.endDate))[0];
     const manage = hr && atLeast(lv, 'edit');
-    const canAnalyze = !affiliate && (m === '1on1' ? atLeast(lv, 'view') : hr);
+    const canAnalyze = hr && atLeast(lv, 'view');
     const todo: Todo[] = [
       ['진행 중', on.length ? <b>{on.length}개 회차</b> : '없음'],
       [affiliate ? '자사 응답률' : '응답률', on.length ? <b>{pct(ms) ?? 0}% <span className="micro">({ms.done.toLocaleString()}/{ms.assigned.toLocaleString()})</span></b> : '—'],
       ['7일 안 마감', due ? <b style={{ color: 'var(--warn)' }}>{due.title} · {md(due.endDate)}</b> : '없음'],
       ['최근 회차', latest ? latest.title : '아직 없음'],
     ];
-    const page: 'manage' | 'analysis' | 'progress' = manage ? 'manage' : canAnalyze && m === '1on1' ? 'analysis' : 'progress';
-    const cta = manage ? (m === '1on1' ? '회차·명단 관리' : '진단 관리') : page === 'analysis' ? '1on1 분석 보기' : affiliate ? '자사 참여 현황 보기' : '참여 현황 보기';
+    const page: 'manage' | 'analysis' | 'progress' = manage ? 'manage' : 'progress';
+    const cta = manage ? (m === '1on1' ? '회차·명단 관리' : '진단 관리') : affiliate ? '자사 참여 현황' : '참여 현황';
     return { m, key, todo, cta, page, alert: due ? `마감 ${md(due.endDate)}` : undefined, icon: m === '1on1' ? <MessagesSquare /> : <Users />, canAnalyze, manage };
   };
   const cards = (['group', '1on1'] as Module[]).filter((m) => me.access[moduleKey(m)] !== 'none').map(card);
@@ -81,9 +83,13 @@ export default function Hub({ me, sessions, users, onOpen, onAccounts }: Props) 
         </div>
       </div>
 
+      {hr && errors24h > 0 && (
+        <div className="banner warn" role="status"><span>최근 24시간 동안 서버 오류가 <b>{errors24h}건</b> 있었습니다. [계정·권한 관리 → 데이터 관리]에서 내용을 확인해 주세요.</span>
+          <button className="btn xs line" onClick={onAccounts}>확인</button></div>
+      )}
       <div className="pick-head">
         <h2>사용할 기능을 고르세요</h2>
-        <p className="muted small">두 진단은 대상·문항·공개 원칙이 달라 따로 운영합니다. 고른 기능 안에서 회차 관리·참여 현황·분석을 합니다.</p>
+        <p className="muted small">{hr ? '두 진단은 대상·문항·공개 원칙이 달라 따로 운영합니다. 고른 기능 안에서 회차 관리·참여 현황·분석을 합니다.' : affiliate ? `${me.company}의 참여 현황과 인재경영실이 공유한 결과를 볼 수 있습니다.` : '진행 상황과 인재경영실이 공유한 결과 보고서를 볼 수 있습니다.'}</p>
       </div>
       <section className="home-grid pick-grid" aria-label="기능 선택">
         {cards.map((c) => (
@@ -99,7 +105,8 @@ export default function Hub({ me, sessions, users, onOpen, onAccounts }: Props) 
             <ul className="todo">{c.todo.map(([l, v]) => <li key={l}><span>{l}</span><span>{v}</span></li>)}</ul>
             <div className="mod-foot">
               <button type="button" className="btn mod-cta-btn" onClick={() => onOpen(c.m, c.page)}>{MODULE_BRANDS[c.key].name} 열기<ArrowRight className="icon sm" aria-hidden="true" /></button>
-              <span className="micro">{c.cta}</span>
+              {!hr && <button type="button" className="btn line" onClick={() => onOpen(c.m, 'analysis')}>결과 보고서</button>}
+              {hr && <span className="micro">{c.cta}</span>}
             </div>
           </article>
         ))}

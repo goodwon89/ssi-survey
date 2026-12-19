@@ -5,6 +5,7 @@ import { CULTURE_HEADERS, LEADERSHIP_HEADERS, PRESETS } from '../../seed';
 import { isOneOnOne, OO_PRESET } from '../../oneonone';
 import type { SectionHeader, SurveySession } from '../../types';
 import { Icon, useUI } from '../../ui';
+import { suggestKey } from './suggestKey';
 
 interface Props {
   initial: SurveySession;
@@ -12,8 +13,6 @@ interface Props {
   onBack: () => void;
   onSaved: (s: SurveySession[]) => void;
 }
-
-const randomKey = () => 'S' + Math.random().toString(36).substring(2, 8).toUpperCase();
 
 export default function SessionEdit({ initial, sessions, onBack, onSaved }: Props) {
   const ui = useUI();
@@ -29,10 +28,11 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
   const up = (p: Partial<SurveySession>) => setS((v) => ({ ...v, ...p }));
   const flash = (m: string) => { setPresetMsg(m); window.setTimeout(() => setPresetMsg(''), 5000); };
   const oo = isOneOnOne(s);
+  const locked = (initial.responses ?? 0) > 0; // 응답이 들어온 회차: 문항·분류·구분 잠금(서버도 막음)
 
   const loadDefault = async (kind: '조직문화' | '리더십') => {
     if (s.questions.length) {
-      const ok = await ui.confirm({ title: '27년 기본 문항 불러오기', message: `현재 구성된 문항 ${s.questions.length}개와 소배너를 '27년 ${kind} 기본 문항으로 바꿉니다.`, confirmText: '바꾸기', cancelText: '취소' });
+      const ok = await ui.confirm({ title: '27년 기본 문항 불러오기', message: `현재 구성된 문항 ${s.questions.length}개와 영역 제목를 '27년 ${kind} 기본 문항으로 바꿉니다.`, confirmText: '바꾸기', cancelText: '취소' });
       if (!ok) return;
     }
     const p = PRESETS[kind];
@@ -44,7 +44,7 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
       description: s.description || p.description,
       guidanceText: s.guidanceText || p.guidanceText,
     });
-    ui.toast(`${p.questions.length}개 문항과 소배너를 불러왔습니다. [진단 저장하기]를 눌러 반영해 주세요.`);
+    ui.toast(`${p.questions.length}개 문항과 영역 제목를 불러왔습니다. [저장]를 눌러 반영해 주세요.`);
   };
 
   const uploadQ = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -55,7 +55,7 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
       const qs = await parseQuestions(f);
       if (!qs.length) return ui.alert('알림', '엑셀 파일 형식이 올바르지 않거나 데이터가 없습니다.');
       up({ questions: qs });
-      ui.alert('업로드 완료', `${qs.length}개의 문항이 임시 저장되었습니다. '진단 저장하기'를 눌러 반영하세요.`);
+      ui.alert('업로드 완료', `${qs.length}개의 문항이 임시 저장되었습니다. [저장]를 눌러 반영하세요.`);
     } catch { ui.alert('오류', '파일 처리 중 오류가 발생했습니다.'); }
   };
 
@@ -66,33 +66,34 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
       .map((h) => ({ ...h, questionIndices: (h.questionIndices || []).filter((i) => i < total) }))
       .filter((h) => h.startIndex < total && h.questionIndices.length > 0);
     up({ sectionHeaders: hs });
-    flash(`${label} 기본 소배너 프리셋이 자동 적재되었습니다! 하단 [진단 저장하기]를 눌러 최종 변경 사항을 반영해 주세요.`);
+    flash(`${label} 기본 영역 제목 프리셋이 자동 적재되었습니다! 아래 [저장]를 눌러 최종 변경 사항을 반영해 주세요.`);
   };
 
   const addHeader = () => {
-    if (!hTitle.trim()) return ui.alert('알림', '소배너 대제목을 입력해주세요.');
-    if (!s.questions.length) return ui.alert('알림', '소배너를 추가하기 전에 먼저 진단 문항을 등록해 주세요.');
-    if (!hIdx.length) return ui.alert('알림', '소배너를 연결할 진단 문항을 1개 이상 체크해 주세요.');
+    if (!hTitle.trim()) return ui.alert('알림', '영역 제목 대제목을 입력해주세요.');
+    if (!s.questions.length) return ui.alert('알림', '영역 제목를 추가하기 전에 먼저 진단 문항을 등록해 주세요.');
+    if (!hIdx.length) return ui.alert('알림', '영역 제목를 연결할 진단 문항을 1개 이상 체크해 주세요.');
     const startIndex = Math.min(...hIdx);
     const next = (s.sectionHeaders || []).filter((h) => h.startIndex !== startIndex && h.title !== hTitle.trim());
     next.push({ startIndex, title: hTitle.trim(), subtitle: hSub.trim() || undefined, questionIndices: [...hIdx].sort((a, b) => a - b) });
     next.sort((a, b) => a.startIndex - b.startIndex);
     up({ sectionHeaders: next });
     setHTitle(''); setHSub(''); setHIdx([]);
-    ui.alert('반영 완료', `Q${startIndex + 1} 문항 시작점의 소배너가 임시로 반영되었습니다.\n저장을 완료하려면 페이지 하단의 [진단 저장하기] 버튼을 꼭 눌러주세요.`);
+    ui.alert('반영 완료', `Q${startIndex + 1} 문항 시작점의 영역 제목가 임시로 반영되었습니다.\n저장을 완료하려면 페이지 하단의 [저장] 버튼을 꼭 눌러주세요.`);
   };
 
   const save = async () => {
     const id = s.id.trim();
-    if (!id) return ui.alert('알림', '진단 키를 입력해 주세요. (예: C2027)');
-    if (!exists && sessions.some((x) => x.id === id)) return ui.alert('알림', `[${id}]는 이미 쓰고 있는 진단 키입니다. 다른 키로 정해 주세요.`);
-    if (!s.title.trim()) return ui.alert('알림', '진단 제목을 입력해 주세요.');
-    if (s.startDate > s.endDate) return ui.alert('알림', '종료일이 시작일보다 빠릅니다. 기간을 확인해 주세요.');
+    if (!id) return ui.alert('회차 코드가 필요합니다', '회차 코드를 입력해 주세요. (예: C2027)');
+    if (!exists && sessions.some((x) => x.id === id)) return ui.alert('이미 있는 코드입니다', `[${id}]는 이미 쓰고 있습니다. 다른 코드로 정해 주세요.`);
+    if (!s.title.trim()) return ui.alert('제목이 필요합니다', '진단 제목을 입력해 주세요.');
+    if (s.startDate > s.endDate) return ui.alert('기간을 확인해 주세요', '종료일이 시작일보다 빠릅니다.');
+    if (!oo && !s.questions.length) return ui.alert('문항이 없습니다', "'27 기본 문항을 불러오거나 문항 엑셀을 올려 주세요.");
     setBusy(true);
     try {
       onSaved(await api.saveSession({ ...s, id, createdAt: s.createdAt || new Date().toISOString() }));
-      ui.toast('성공적으로 저장되었습니다.');
-    } catch (e) { ui.alert('오류', `데이터베이스 저장에 실패했습니다.\n\n오류: ${e instanceof ApiError ? e.message : String(e)}`); }
+      ui.toast('저장했습니다.');
+    } catch (e) { ui.alert('저장하지 못했습니다', e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); }
   };
 
@@ -102,25 +103,29 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
     <>
       <button className="back" onClick={onBack}><Icon name="back" className="icon sm" />목록으로 돌아가기</button>
 
+      {locked && <div className="banner warn" role="status" style={{ marginBottom: 16 }}><span>응답이 <b>{initial.responses?.toLocaleString()}건</b> 들어온 회차입니다. 쌓인 응답과 분석이 어긋나지 않도록 <b>문항·진단 분류·구분은 바꿀 수 없고</b>, 제목·기간·안내문만 고칠 수 있습니다.</span></div>}
       <section className="card admin-section">
-        <div className="row between"><h2>진단 상세 설정</h2></div>
+        <div className="row between"><h2>회차 설정</h2></div>
         <div className="grid g2">
           <div className="field" style={{ gridColumn: '1 / -1' }}>
-            <label htmlFor="sid">진단 키</label>
+            <label htmlFor="sid">회차 코드</label>
             <div className="row" style={{ flexWrap: 'nowrap' }}>
               <input id="sid" type="text" className="mono" value={s.id} disabled={exists} placeholder="예: C2027"
                 onChange={(e) => up({ id: e.target.value.replace(/[^a-zA-Z0-9\-_]/g, '').toUpperCase() })} />
-              {!exists && <button type="button" className="btn sec2" onClick={() => up({ id: randomKey() })}>키 새로 만들기</button>}
+              {!exists && <button type="button" className="btn sec2" onClick={() => up({ id: suggestKey(s, sessions.map((x) => x.id)) })}>코드 추천</button>}
             </div>
-            <span className="help">{exists ? '저장된 진단은 키를 바꿀 수 없습니다.' : '대상자 명단을 올릴 때 이 키로 진단을 고릅니다. 영문·숫자로, 짧고 겹치지 않게 정해 주세요. (예: C2027)'}</span>
+            <span className="help">{exists ? '저장한 회차는 코드를 바꿀 수 없습니다.' : '명단을 올리고 결과를 찾을 때 쓰는 이름표입니다. 조직문화 C2027, 리더십 L2027처럼 정하면 알아보기 쉽습니다.'}</span>
           </div>
           {!oo && <><div className="field">
             <label htmlFor="stype">진단 분류</label>
-            <input id="stype" type="text" value={s.type} onChange={(e) => up({ type: e.target.value })} placeholder="예: 조직문화, 리더십 등" />
+            <select id="stype" value={['조직문화', '리더십'].includes(s.type) ? s.type : '기타'} disabled={locked} onChange={(e) => up({ type: e.target.value === '기타' ? '' : e.target.value, surveyType: e.target.value === '리더십' ? '다면' : e.target.value === '조직문화' ? '일반' : s.surveyType, ...(exists ? {} : { id: suggestKey({ ...s, type: e.target.value, surveyType: e.target.value === '리더십' ? '다면' : '일반' }, sessions.map((x) => x.id)) }) })}>
+              <option value="조직문화">조직문화</option><option value="리더십">리더십</option><option value="기타">기타(직접 입력)</option>
+            </select>
+            {!['조직문화', '리더십'].includes(s.type) && <input type="text" aria-label="진단 분류 직접 입력" value={s.type} disabled={locked} onChange={(e) => up({ type: e.target.value })} placeholder="예: 직무 몰입" style={{ marginTop: 6 }} />}
           </div>
           <div className="field">
             <label htmlFor="ssurv">진단 구분</label>
-            <select id="ssurv" value={s.surveyType} onChange={(e) => up({ surveyType: e.target.value as '일반' | '다면' })}>
+            <select id="ssurv" value={s.surveyType} disabled={locked} onChange={(e) => up({ surveyType: e.target.value as '일반' | '다면' })}>
               <option value="일반">일반진단 (본인 대상)</option>
               <option value="다면">다면진단 (피진단자 배정 방식)</option>
             </select>
@@ -138,12 +143,12 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
             <input id="send" type="date" value={s.endDate} onChange={(e) => up({ endDate: e.target.value })} />
           </div>
           <div className="field" style={{ gridColumn: '1 / -1' }}>
-            <label htmlFor="sdesc">진단 설명</label>
+            <label htmlFor="sdesc">진단 설명 <span className="faint small">(응답 화면 [진단 안내 보기]에 나옵니다)</span></label>
             <textarea id="sdesc" value={s.description} onChange={(e) => up({ description: e.target.value })} placeholder="진단에 대한 안내 문구를 입력하세요" />
           </div>
           <div className="field" style={{ gridColumn: '1 / -1' }}>
-            <label htmlFor="sguide">좌측 하단 안내문</label>
-            <textarea id="sguide" value={s.guidanceText || ''} onChange={(e) => up({ guidanceText: e.target.value })} placeholder="설문 중 좌측 하단에 지속적으로 노출되는 안내문입니다." />
+            <label htmlFor="sguide">추가 안내문 <span className="faint small">(선택)</span></label>
+            <textarea id="sguide" value={s.guidanceText || ''} onChange={(e) => up({ guidanceText: e.target.value })} placeholder="응답 방법 등 진단 설명 아래에 덧붙일 내용" />
           </div>
         </div>
       </section>
@@ -155,9 +160,9 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
               <h2>SSI 1on1 문항 ({s.questions.length})</h2>
               <p className="small faint">「1on1 운영 현황 분석 및 문화 정착 방안」(인재경영실, 2026.05) 별첨 문항 그대로입니다. Q1~Q3·Q5(그룹사·소속·직위·근속)는 명단 값으로 채워 묻지 않습니다. 점수 산출과 팀 유형 분류가 문항 번호에 묶여 있어 여기서는 바꿀 수 없습니다.</p>
             </div>
-            <button className="btn sm line" onClick={() => { up({ questions: [...OO_PRESET.questions], sectionHeaders: [...(OO_PRESET.sectionHeaders || [])] }); ui.toast('기본 문항을 다시 불러왔습니다. [진단 저장하기]를 눌러 반영해 주세요.'); }}>기본 문항 다시 불러오기</button>
+            <button className="btn sm line" disabled={locked} onClick={() => { up({ questions: [...OO_PRESET.questions], sectionHeaders: [...(OO_PRESET.sectionHeaders || [])] }); ui.toast('기본 문항을 다시 불러왔습니다. [저장]를 눌러 반영해 주세요.'); }}>기본 문항 다시 불러오기</button>
           </div>
-          <div className="scroll-box stack s8">
+          <div className="scroll-box stack s8" tabIndex={0} role="region" aria-label="문항 목록">
             {s.questions.map((q) => (
               <div className="q-mini" key={q.id}>
                 <span className="n">{q.id.replace('q', 'Q')}</span>
@@ -171,10 +176,10 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
         </section>
       )}
 
-      {!oo && <>
+      {!oo && <fieldset disabled={locked} className="plain-fieldset">
       <section className="card admin-section">
         <div className="row between">
-          <h2>진단 문항 업로드</h2>
+          <h2>문항</h2>
           <button className="btn sm line" onClick={downloadQuestionTemplate}><Icon name="download" className="icon sm" />양식 다운로드</button>
         </div>
         <div className="grid g2" style={{ gap: 24 }}>
@@ -195,7 +200,7 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
           </div>
           <div className="stack s8">
             <b>현재 구성된 문항 ({s.questions.length})</b>
-            <div className="scroll-box stack s8">
+            <div className="scroll-box stack s8" tabIndex={0} role="region" aria-label="문항 목록">
               {s.questions.map((q, i) => (
                 <div className="q-mini" key={q.id + i}>
                   <span className="n">{i + 1}</span>
@@ -214,8 +219,8 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
       <section className="card admin-section">
         <div className="row between">
           <div className="stack s8">
-            <h2>진단 소배너 (섹션 헤더) 관리</h2>
-            {presetMsg ? <span className="banner info" role="status">{presetMsg}</span> : <p className="small faint">자주 쓰이는 기본 소배너 셋을 로드하거나 아래 폼으로 직접 구성해 주실 수 있습니다.</p>}
+            <h2>진단 영역 제목 (섹션 헤더) 관리</h2>
+            {presetMsg ? <span className="banner info" role="status">{presetMsg}</span> : <p className="small faint">자주 쓰이는 기본 영역 제목 셋을 로드하거나 아래 폼으로 직접 구성해 주실 수 있습니다.</p>}
           </div>
           <div className="btns">
             <button className="btn sm sec2" onClick={() => preset(LEADERSHIP_HEADERS, '리더십')}>리더십 프리셋 자동 채우기</button>
@@ -225,13 +230,13 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
 
         <div className="grid g2" style={{ gap: 24 }}>
           <div className="well stack s16">
-            <b className="small">소배너 추가 및 수정</b>
+            <b className="small">영역 제목 추가 및 수정</b>
             <div className="field">
-              <label htmlFor="ht">소배너 대제목 (예: OHI 기반 평가)</label>
+              <label htmlFor="ht">영역 제목 대제목 (예: OHI 기반 평가)</label>
               <input id="ht" type="text" value={hTitle} onChange={(e) => setHTitle(e.target.value)} placeholder="예: Ⅰ. 리더십 역량 및 실천 진단" />
             </div>
             <div className="field">
-              <label htmlFor="hs">소배너 설명 문구 / 소제목</label>
+              <label htmlFor="hs">영역 제목 설명 문구 / 소제목</label>
               <input id="hs" type="text" value={hSub} onChange={(e) => setHSub(e.target.value)} placeholder="예: 경영 및 조직 운영의 지향성과 리더십 정합성을 측정합니다." />
             </div>
             <div className="stack s8">
@@ -257,13 +262,13 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
                 })}
                 {!s.questions.length && <div className="empty">등록된 문항이 없습니다.</div>}
               </div>
-              <span className="help small faint">체크한 문항 목록 중 첫 번째 문항 위에 이 소배너(섹션 헤더)가 생성됩니다.</span>
+              <span className="help small faint">체크한 문항 목록 중 첫 번째 문항 위에 이 영역 제목(섹션 헤더)가 생성됩니다.</span>
             </div>
-            <button type="button" className="btn sec2 block" onClick={addHeader}>소배너 임시 등록 및 적용</button>
+            <button type="button" className="btn sec2 block" onClick={addHeader}>영역 제목 임시 등록 및 적용</button>
           </div>
 
           <div className="stack s8">
-            <b>등록 완료된 소배너 목록 ({s.sectionHeaders?.length || 0})</b>
+            <b>등록 완료된 영역 제목 목록 ({s.sectionHeaders?.length || 0})</b>
             <div className="scroll-box stack s8" style={{ maxHeight: 460 }}>
               {(s.sectionHeaders || []).map((h) => (
                 <div className="card tight flat stack s8" key={h.startIndex}>
@@ -283,18 +288,18 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
               ))}
               {!s.sectionHeaders?.length && (
                 <div className="empty">
-                  지정된 소배너가 없습니다.<br /><span className="small">[리더십 프리셋 자동 채우기] 또는 [조직문화 프리셋 자동 채우기] 버튼을 활용하거나 직접 좌측 폼으로 만들어 주실 수 있습니다.</span>
+                  지정된 영역 제목가 없습니다.<br /><span className="small">[리더십 프리셋 자동 채우기] 또는 [조직문화 프리셋 자동 채우기] 버튼을 활용하거나 직접 좌측 폼으로 만들어 주실 수 있습니다.</span>
                 </div>
               )}
             </div>
           </div>
         </div>
       </section>
-      </>}
+      </fieldset>}
 
       <div className="btns" style={{ justifyContent: 'center', padding: '16px 0 32px' }}>
         <button className="btn line" onClick={onBack}>취소</button>
-        <button className="btn" style={{ minWidth: 200 }} onClick={save} disabled={busy}>{busy ? '저장 중…' : '진단 저장하기'}</button>
+        <button className="btn" style={{ minWidth: 200 }} onClick={save} disabled={busy}>{busy ? '저장하는 중…' : '저장'}</button>
       </div>
     </>
   );

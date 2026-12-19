@@ -4,7 +4,8 @@
 
 type Cell = string;
 interface SheetData { name: string; rows: Cell[][] }
-export interface Store { sheets: SheetData[]; cache?: Record<string, { v: string; exp: number }> }
+export interface SentMail { to: string; subject: string; body: string }
+export interface Store { sheets: SheetData[]; cache?: Record<string, { v: string; exp: number }>; mail?: SentMail[] }
 
 // ---- 동기 SHA-256 (Utilities.computeDigest 대체) ----
 function sha256(bytes: Uint8Array): number[] {
@@ -119,7 +120,13 @@ export function createGasRuntime(store: Store, onChange: () => void) {
         remove: (k: string) => { delete cache[k]; },
       }),
     },
-    LockService: { getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} }) },
+    LockService: { getScriptLock: () => ({ waitLock: () => {}, tryLock: () => true, releaseLock: () => {} }) },
+    MailApp: {
+      getRemainingDailyQuota: () => 100 - (store.mail || []).length,
+      sendEmail: (m: SentMail) => { store.mail = [...(store.mail || []), { to: m.to, subject: m.subject, body: m.body }]; },
+    },
+    DriveApp: {},
+    ScriptApp: {},
     Utilities: {
       getUuid: uuid,
       DigestAlgorithm: { SHA_256: 'SHA_256' },

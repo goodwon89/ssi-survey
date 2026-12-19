@@ -36,6 +36,25 @@ export interface SurveySession {
   createdAt: string;
   questions: Question[];
   sectionHeaders?: SectionHeader[];
+  /** 보관(목록·임직원 화면에서 숨김, 응답은 보존) */
+  archived?: boolean;
+  /** 관리 화면용: 들어온 응답 수(인재경영실만) */
+  responses?: number;
+}
+
+/** 회차 상태 — 날짜와 보관 여부로 계산 */
+export type SessionStatus = '준비' | '진행 중' | '마감' | '보관';
+export function sessionStatus(s: Pick<SurveySession, 'startDate' | 'endDate' | 'archived'>, today = kstToday()): SessionStatus {
+  if (s.archived) return '보관';
+  if (s.startDate && today < s.startDate) return '준비';
+  if (s.endDate && today > s.endDate) return '마감';
+  return '진행 중';
+}
+export function kstToday(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+export function daysLeft(endDate: string, today = kstToday()): number {
+  return Math.round((Date.parse(endDate) - Date.parse(today)) / 86400000);
 }
 
 /** 진단 배정 1행 (기존 16열 + 생년월일 + sessionId) */
@@ -58,6 +77,8 @@ export interface Assignment {
   '피진단자와의 관계'?: string;
   '피진단자 성명'?: string;
   '피진단자 사번'?: string;
+  /** 독려 메일용(선택) */
+  이메일?: string;
 }
 
 export interface SurveyResult {
@@ -89,7 +110,7 @@ export interface UserProfile {
 }
 
 export type LoginResult =
-  | { status: 'ok'; token: string; role: 'user'; profile: UserProfile }
+  | { status: 'ok'; token: string; role: 'user'; profile: UserProfile; consented?: boolean }
   | { status: 'needPassword'; setupToken: string; profile: UserProfile };
 
 /* ---------- HR 담당자 계정 (HR 플랫폼과 같은 방식) ---------- */

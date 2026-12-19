@@ -312,3 +312,100 @@ footer.ftr a{color:var(--text-2)}
 .mod-card .mod-cta-btn{position:static}
 .brand .brand-sub{font-size:12px;font-weight:600;color:var(--text-3);margin-left:2px}
 @media (max-width:640px){.platform-home span{display:none}.platform-home{padding-inline:10px}}
+
+/* ===== 전수 점검 개선(12월) ===== */
+/* D1: 목록 제목이 버튼에 밀려 한 글자 폭으로 깨지지 않게 */
+.list-item .grow{flex:1 1 260px}
+.li-title{overflow-wrap:anywhere}
+@media (max-width:640px){
+  .list-item{flex-direction:column;align-items:stretch}
+  .list-item > .btns{justify-content:flex-start}
+  .an-pick > *{grid-column:auto!important}
+  .row > .field{flex-basis:100%!important;width:100%!important}
+  .tabs{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin}
+  .tabs [role=tab]{flex-shrink:0}
+}
+/* D2: 휴대폰 머리글 두 줄(로고·도구 / 메뉴), 메뉴는 가로 스크롤 */
+@media (max-width:640px){
+  .hdr .nav{display:flex;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
+  .hdr .nav::-webkit-scrollbar{display:none}
+  .hdr .nav a{flex-shrink:0}
+  .hdr-tools{gap:0}
+  .hdr .acct{gap:0;border-left:0}
+}
+/* D7: 작은 링크·텍스트 버튼도 손가락으로 누를 수 있게 */
+@media (max-width:640px){
+  .link-btn,.ftr a,.back{min-height:44px;display:inline-flex;align-items:center}
+  details > summary{min-height:44px}
+}
+.mod-foot .btn.line{position:relative;z-index:1}
+.plain-fieldset{border:0;padding:0;margin:0;min-width:0}
+.plain-fieldset:disabled{opacity:.6}
+.modal-h{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.modal-x{margin-right:-8px}
+
+/* 응답 화면: 영역별 한 화면, 안내 접기 */
+.survey-head h1{font-size:26px}
+@media (max-width:640px){.survey-head h1{font-size:21px}}
+.intro{border:1px solid var(--border);border-radius:var(--r-md);padding:0 14px;background:var(--surface)}
+.intro > summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--text-2);display:flex;align-items:center;min-height:44px}
+.intro[open]{padding-bottom:14px}
+.target-line{display:flex;gap:8px;align-items:center;padding:10px 14px;border-radius:var(--r-md);background:var(--accent-tint);color:var(--ink);font-size:14px;margin-top:12px}
+.survey-main .section-head{margin-top:24px}
+.part-list{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}
+.part-list button{display:flex;gap:8px;align-items:center;width:100%;text-align:left;background:none;border:0;padding:6px 4px;border-radius:var(--r-sm);font:inherit;font-size:13px;color:var(--text-2);cursor:pointer;min-height:36px}
+.part-list button[aria-current]{background:var(--accent-tint);color:var(--ink);font-weight:700}
+.part-list .dot{width:20px;height:20px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;background:var(--subtle);color:var(--text-2);flex-shrink:0}
+.part-list .dot.done{background:var(--ok);color:#fff}
+.icon.xs{width:12px;height:12px}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:32px 0 12px;position:sticky;bottom:0;background:linear-gradient(to top,var(--bg) 70%,transparent);z-index:3}
+.pager .btn{min-width:132px}
+.center{text-align:center}
+@media (max-width:640px){.q{padding:18px 16px}.q-text{font-size:16px}.section-head h2{font-size:18px}}
+
+/* 개인정보 동의 */
+.consent{border:1px solid var(--border);border-radius:var(--r-md);padding:12px 14px;display:flex;flex-direction:column;gap:10px;margin:0}
+.consent legend{padding:0 4px}
+.consent-tbl{width:100%;border-collapse:collapse;font-size:13px}
+.consent-tbl th{width:84px;text-align:left;vertical-align:top;color:var(--text-3);font-weight:600;padding:4px 8px 4px 0;white-space:nowrap}
+.consent-tbl td{padding:4px 0;color:var(--text-2)}
+
+/* 결과 공유 · 독려 · 그룹사 목록 */
+.share-bar,.remind{border-top:1px solid var(--subtle);padding-top:12px}
+.remind{border:1px solid var(--border);padding:12px 16px}
+.share-bar > summary,.remind > summary{cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;min-height:36px;flex-wrap:wrap}
+.share-list,.co-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.share-list li,.co-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface)}
+.co-list li{justify-content:flex-start}
+.co-list li.off b{color:var(--text-3);text-decoration:line-through}
+.stack.s4{gap:4px}
+.nowrap{white-space:nowrap}
+.banner.warn{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+
+/* 리더 리포트 일괄 인쇄: 한 명당 한 쪽 */
+@media print{
+  .print-batch .print-report{break-after:page;page-break-after:always}
+  .print-batch .print-report:last-child{break-after:auto}
+}
+@media (max-width:640px){
+  .list-item .grow{flex:0 0 auto}
+  .hdr .brand img{display:none}
+  .hdr-tools .icon-btn,.hdr .acct .icon-btn{width:40px;height:40px}
+  .hdr-tools .platform-home{min-height:40px;padding-inline:8px}
+  .hdr-in{flex-wrap:wrap;row-gap:0}
+  .hdr-tools{margin-left:auto;flex-wrap:nowrap}
+}
+@media (max-width:900px){
+  .survey-side{order:2}
+  .survey-main{order:1}
+  .survey-side .card.tight:first-child{display:none}
+}
+@media (max-width:640px){
+  .survey-head{gap:8px}
+  .survey-head h1{font-size:19px;line-height:1.35}
+  .survey-main .section-head{margin:16px 0 4px;padding:2px 0 2px 12px}
+  .survey-main .section-head p{font-size:13px}
+  .side-progress{padding:6px 0}
+  main.wrap{padding-top:12px}
+}
+@media (max-width:640px){.hdr .nav.nav-user{display:none}}

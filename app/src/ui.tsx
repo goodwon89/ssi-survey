@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode, type RefObject } from 'react';
 
 /* ---------- 아이콘 (선형 24, stroke 1.8, currentColor) ---------- */
 const P: Record<string, ReactNode> = {
@@ -46,6 +46,56 @@ export function Paragraphs({ text, className }: { text?: string; className?: str
   );
 }
 
+/* ---------- 대화상자 공통: 포커스 가두기 · Esc 닫기 · 닫으면 원래 자리로 ---------- */
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+export function useModal(ref: RefObject<HTMLElement | null>, open: boolean, onEsc?: () => void) {
+  const escRef = useRef(onEsc);
+  escRef.current = onEsc;
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const box = ref.current;
+    const first = box?.querySelector<HTMLElement>('[data-autofocus]') || box?.querySelector<HTMLElement>(FOCUSABLE);
+    first?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && escRef.current) { e.preventDefault(); escRef.current(); return; }
+      if (e.key !== 'Tab' || !box) return;
+      const els = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+      if (!els.length) return;
+      const a = els[0], z = els[els.length - 1];
+      if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
+      else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    const body = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = body; prev?.focus?.(); };
+  }, [open, ref]);
+}
+
+/**
+ * 라디오 묶음 키보드 이동: 묶음 전체가 Tab 한 번, 화살표로 이동·선택(WAI-ARIA radio group).
+ * 각 버튼에 rovingProps(i)를 펼쳐 넣는다.
+ */
+export function useRoving(count: number, selected: number, onPick: (i: number) => void) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const focusIdx = selected >= 0 ? selected : 0;
+  const onKeyDown = (e: RKeyboardEvent, i: number) => {
+    const next = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i + 1) % count
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (i - 1 + count) % count
+      : e.key === 'Home' ? 0 : e.key === 'End' ? count - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    refs.current[next]?.focus();
+    onPick(next);
+  };
+  return (i: number) => ({
+    ref: (el: HTMLButtonElement | null) => { refs.current[i] = el; },
+    tabIndex: i === focusIdx ? 0 : -1,
+    onKeyDown: (e: RKeyboardEvent) => onKeyDown(e, i),
+  });
+}
+
 /* ---------- 대화상자 · 토스트 ---------- */
 interface DialogOpts {
   title: string;
@@ -75,7 +125,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const [typed, setTyped] = useState('');
   const [toastMsg, setToastMsg] = useState<{ msg: string; bad?: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const confirmBtn = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
 
   const confirm = useCallback((o: DialogOpts) => new Promise<boolean>((resolve) => { setTyped(''); setDialog({ ...o, resolve }); }), []);
   const alert = useCallback(async (title: string, message: string, confirmText = '확인') => { await confirm({ title, message, confirmText }); }, [confirm]);
@@ -86,13 +136,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const close = (v: boolean) => { dialog?.resolve(v); setDialog(null); };
-  useEffect(() => {
-    if (!dialog) return;
-    confirmBtn.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+  useModal(boxRef, !!dialog, () => close(false));
 
   const blocked = !!dialog?.typeToConfirm && typed !== dialog.typeToConfirm;
 
@@ -101,20 +145,20 @@ export function UIProvider({ children }: { children: ReactNode }) {
       {children}
       {dialog && (
         <div className="modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) close(false); }}>
-          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+          <div className="modal" role={dialog.cancelText ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-msg" ref={boxRef}>
             <div className="modal-h"><h2 id="dlg-title">{dialog.title}</h2></div>
             <div className="modal-b stack s16">
-              <p className="pre muted">{dialog.message}</p>
+              <p className="pre muted" id="dlg-msg">{dialog.message}</p>
               {dialog.typeToConfirm && (
                 <div className="field">
                   <label htmlFor="dlg-type">확인을 위해 '{dialog.typeToConfirm}'를 입력해 주세요.</label>
-                  <input id="dlg-type" type="text" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+                  <input id="dlg-type" data-autofocus type="text" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
                 </div>
               )}
             </div>
             <div className="modal-f">
               {dialog.cancelText && <button className="btn line" onClick={() => close(false)}>{dialog.cancelText}</button>}
-              <button ref={confirmBtn} className={`btn ${dialog.danger ? 'danger' : ''}`} disabled={blocked} onClick={() => close(true)}>
+              <button data-autofocus={dialog.typeToConfirm ? undefined : true} className={`btn ${dialog.danger ? 'danger' : ''}`} disabled={blocked} onClick={() => close(true)}>
                 {dialog.confirmText || '확인'}
               </button>
             </div>
@@ -150,4 +194,22 @@ export function dday(end: string) {
 export function fmtDateTime(iso: string) {
   if (!iso) return '';
   return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+}
+
+/* ---------- 공통 대화상자: Esc로 닫기, 포커스 가두기, 닫으면 원래 버튼으로 ---------- */
+export function Modal({ title, onClose, children, footer, width, id = 'mdl' }: {
+  title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; id?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useModal(ref, true, onClose);
+  return (
+    <div className="modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={`${id}-h`} ref={ref} style={width ? { maxWidth: width } : undefined}>
+        <div className="modal-h"><h2 id={`${id}-h`}>{title}</h2>
+          <button type="button" className="icon-btn modal-x" onClick={onClose} aria-label="닫기"><Icon name="x" /></button></div>
+        <div className="modal-b stack s16">{children}</div>
+        {footer && <div className="modal-f">{footer}</div>}
+      </div>
+    </div>
+  );
 }

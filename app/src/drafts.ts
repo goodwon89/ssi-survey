@@ -5,6 +5,7 @@ const TTL = 14 * 86400000;
 export interface Draft {
   answers: Record<string, string | number | string[]>;
   startedAt: string;
+  pledged?: boolean;
   savedAt: number;
 }
 
@@ -39,4 +40,10 @@ export function sweepDrafts() {
   try {
     Object.keys(localStorage).filter((k) => k.startsWith(PREFIX)).forEach((k) => loadDraft(k));
   } catch { /* noop */ }
+}
+
+/** 대시보드 '작성 중' 표시용: 이 기기에 임시저장된 응답 수 */
+export function draftCount(empId: string, sessionId: string, targetEmpId?: string, relation?: string): number {
+  const d = loadDraft(draftKey(empId, sessionId, targetEmpId, relation));
+  return d ? Object.values(d.answers).filter((v) => (Array.isArray(v) ? v.length : String(v ?? '').trim() !== '')).length : 0;
 }

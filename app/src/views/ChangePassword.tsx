@@ -1,5 +1,6 @@
 // HR 담당자 본인 비밀번호 변경
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { useModal } from '../ui';
 import { api, ApiError } from '../api';
 
 export default function ChangePassword({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
@@ -8,6 +9,8 @@ export default function ChangePassword({ onClose, onDone }: { onClose: () => voi
   const [pw2, setPw2] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLFormElement>(null);
+  useModal(ref, true, onClose);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setError('');
     if (pw !== pw2) return setError('새 비밀번호와 비밀번호 확인이 일치하지 않습니다.');
@@ -17,8 +20,8 @@ export default function ChangePassword({ onClose, onDone }: { onClose: () => voi
     finally { setBusy(false); }
   };
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="modal" role="dialog" aria-modal="true" aria-labelledby="cp-h" onSubmit={submit} noValidate>
+    <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form ref={ref} className="modal" role="dialog" aria-modal="true" aria-labelledby="cp-h" onSubmit={submit} noValidate>
         <div className="modal-h"><h2 id="cp-h">비밀번호 변경</h2></div>
         <div className="modal-b stack s16">
           {error && <div className="banner bad" role="alert">{error}</div>}

@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent, type ReactElement } from 'react';
 import { AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { api, ApiError, IS_PREVIEW, type AuthState } from '../api';
 import { GROUP_COMPANIES, MODULE_BRANDS, type UserProfile } from '../types';
+import { ConsentBox } from './Consent';
 
 interface Props { onLoggedIn: (s: AuthState) => void }
 type Tab = 'user' | 'staff';
@@ -86,10 +87,11 @@ function EmployeeLogin({ companies, busy, setBusy, setError, fail, ErrorBox, onL
   const [setup, setSetup] = useState<{ token: string; profile: UserProfile } | null>(null);
   const [pw1, setPw1] = useState('');
   const [pw2, setPw2] = useState('');
+  const [agree, setAgree] = useState(false);
 
   const done = (r: Awaited<ReturnType<typeof api.login>>) => {
     if (r.status !== 'ok') return;
-    onLoggedIn({ token: r.token, role: 'user', empId: r.profile.empId, name: r.profile.name, company: r.profile.company });
+    onLoggedIn({ token: r.token, role: 'user', empId: r.profile.empId, name: r.profile.name, company: r.profile.company, consented: r.consented !== false });
   };
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setError('');
@@ -105,7 +107,8 @@ function EmployeeLogin({ companies, busy, setBusy, setError, fail, ErrorBox, onL
     e.preventDefault(); setError('');
     if (pw1 !== pw2) return setError('두 번 입력한 비밀번호가 서로 다릅니다. 다시 확인해 주세요.');
     setBusy(true);
-    try { done(await api.setPassword(setup!.token, pw1)); }
+    if (!agree) return setError('개인정보 수집·이용 안내를 확인하고 동의해 주세요.');
+    try { done(await api.setPassword(setup!.token, pw1, agree)); }
     catch (err) { fail(err, '비밀번호를 저장하지 못했습니다. 다시 시도해 주세요.'); }
     finally { setBusy(false); }
   };
@@ -128,7 +131,8 @@ function EmployeeLogin({ companies, busy, setBusy, setError, fail, ErrorBox, onL
         <PwInput id="pw2" value={pw2} onChange={setPw2} auto="new-password" invalid={!!pw2 && pw1 !== pw2} />
         {!!pw2 && pw1 !== pw2 && <span className="err">두 번 입력한 비밀번호가 서로 다릅니다.</span>}
       </div>
-      <button className="btn block" type="submit" disabled={busy || pw1.length < 8 || pw1 !== pw2}>{busy ? '저장하는 중…' : '비밀번호 저장 후 시작'}</button>
+      <ConsentBox checked={agree} onChange={setAgree} />
+      <button className="btn block" type="submit" disabled={busy || pw1.length < 8 || pw1 !== pw2 || !agree}>{busy ? '저장하는 중…' : '비밀번호 저장 후 시작'}</button>
       <button type="button" className="btn ghost block" onClick={() => { setSetup(null); setPw1(''); setPw2(''); setError(''); }}>처음으로</button>
     </form>
   );
@@ -157,7 +161,7 @@ function EmployeeLogin({ companies, busy, setBusy, setError, fail, ErrorBox, onL
         <PwInput id="secret" value={secret} onChange={setSecret} auto="current-password" placeholder="비밀번호 또는 생년월일 6자리" />
       </div>
       <button className="btn block" type="submit" disabled={busy || !empId || !secret}>{busy ? '확인하는 중…' : '로그인'}</button>
-      <p className="tiny faint">비밀번호를 잊으셨다면 인재경영실에 초기화를 요청해 주세요. 초기화 후에는 다시 생년월일로 로그인합니다.</p>
+      <p className="tiny faint">비밀번호를 잊으셨다면 소속 그룹사 HR 담당자나 인재경영실에 초기화를 요청해 주세요. 초기화 후에는 다시 생년월일로 로그인합니다.</p>
     </form>
   );
 }

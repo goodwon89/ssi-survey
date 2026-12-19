@@ -45,11 +45,22 @@ async function readFirstSheet(file: File): Promise<Record<string, unknown>[]> {
 /* ---------- 대상자 명단 ---------- */
 export const ASSIGN_COLS = ['그룹사명', '사번', '이름', '본부(실)', '팀', '직위', '직책', '입사일', '직군', '한국나이', '성별', '고용형태', '생년월일', '진단 구분', '피진단자와의 관계', '피진단자 성명', '피진단자 사번'] as const;
 
-export function downloadEmployeeTemplate() {
-  write([
-    { 그룹사명: '상상인', 사번: '2026001', 이름: '홍길동', '본부(실)': '경영지원본부', 팀: '인사팀', 직위: '과장', 직책: '팀장', 입사일: '2015-03-01', 직군: '경영지원', 한국나이: '35', 성별: '남', 고용형태: '정규직', 생년월일: '900115', '진단 구분': '일반', '피진단자와의 관계': '', '피진단자 성명': '', '피진단자 사번': '' },
-    { 그룹사명: '상상인', 사번: '2026002', 이름: '이순신', '본부(실)': '경영지원본부', 팀: '인사팀', 직위: '과장', 직책: '팀장', 입사일: '2016-04-01', 직군: '경영지원', 한국나이: '36', 성별: '남', 고용형태: '정규직', 생년월일: '890402', '진단 구분': '다면', '피진단자와의 관계': '동료', '피진단자 성명': '홍길동', '피진단자 사번': '2026001' },
-  ], 'Employees', 'employee_template.xlsx', ['사번', '생년월일', '피진단자 사번']);
+/** 명단 양식 — 기능별로 필요한 열만. 이메일은 독려 메일용(선택) */
+export function downloadEmployeeTemplate(kind: 'culture' | 'leader' | '1on1' = 'culture') {
+  const base = { 그룹사명: '상상인', 사번: '2027001', 이름: '홍길동', '본부(실)': '경영지원본부', 팀: '인사팀', 직위: '과장', 직책: '팀장', 입사일: '2015-03-01' };
+  if (kind === '1on1') {
+    write([{ ...base, 생년월일: '900115', '진단 구분': '일반', 이메일: 'gildong@example.com' }], '1on1 명단', 'SSI_1on1_명단양식.xlsx', ['사번', '생년월일']);
+    return;
+  }
+  const extra = { 직군: '경영지원', 한국나이: '35', 성별: '남', 고용형태: '정규직', 생년월일: '900115' };
+  if (kind === 'leader') {
+    write([
+      { ...base, ...extra, '진단 구분': '다면', '피진단자와의 관계': '본인', '피진단자 성명': '홍길동', '피진단자 사번': '2027001', 이메일: 'gildong@example.com' },
+      { ...base, 사번: '2027002', 이름: '이순신', ...extra, 생년월일: '890402', '진단 구분': '다면', '피진단자와의 관계': '구성원', '피진단자 성명': '홍길동', '피진단자 사번': '2027001', 이메일: '' },
+    ], '리더십 다면 명단', 'Group_Survey_리더십_명단양식.xlsx', ['사번', '생년월일', '피진단자 사번']);
+    return;
+  }
+  write([{ ...base, ...extra, '진단 구분': '일반', 이메일: 'gildong@example.com' }], '조직문화 명단', 'Group_Survey_조직문화_명단양식.xlsx', ['사번', '생년월일']);
 }
 
 export const normBirth = (v: unknown) => {
@@ -89,7 +100,7 @@ export async function parseAssignments(file: File, known: Assignment[], sessionT
 
   const head = data.length ? Object.keys(data[0]) : [];
   const missingCols = ['그룹사명', '사번', '이름', '생년월일', '진단 구분'].filter((c) => !head.includes(c));
-  if (missingCols.length) errors.push({ msg: `필수 열이 없습니다: ${missingCols.join(', ')} (양식 다운로드로 받은 17열 양식을 써 주세요)` });
+  if (missingCols.length) errors.push({ msg: `필수 열이 없습니다: ${missingCols.join(', ')} ([양식 다운로드]로 받은 양식을 써 주세요)` });
 
   data.forEach((item, idx) => {
     const rowNum = idx + 2;
@@ -120,13 +131,15 @@ export async function parseAssignments(file: File, known: Assignment[], sessionT
     if (birth.length !== 6) errors.push({ row: rowNum, msg: `생년월일을 6자리(예: 900115)로 입력해 주세요. (현재: ${s(item['생년월일']) || '빈칸'})` });
     const company = s(item['그룹사명']);
     if (!company) errors.push({ row: rowNum, msg: '그룹사명이 비어 있습니다. 로그인할 때 그룹사를 확인합니다.' });
-    else if (!companies.includes(company)) warnings.push({ row: rowNum, msg: `처음 보는 그룹사명입니다: ${company} (오타가 아니면 그대로 저장해도 됩니다)` });
+    else if (!companies.includes(company)) errors.push({ row: rowNum, msg: `그룹사 목록에 없는 이름입니다: ${company}. 오타를 고치거나, 새 그룹사면 [계정·권한 관리 → 그룹사 목록]에 먼저 추가해 주세요.` });
+    const email = s(item['이메일']).toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) warnings.push({ row: rowNum, msg: `이메일 형식이 아닙니다: ${email} (독려 메일에서 빠집니다)` });
 
     out.push({
       _row: rowNum,
       사번: id, 이름: name, 그룹사명: company, '본부(실)': s(item['본부(실)']), 팀: s(item['팀']), 직위: s(item['직위']), 직책: s(item['직책']),
       입사일: s(item['입사일']), 직군: s(item['직군']), 한국나이: s(item['한국나이']), 성별: s(item['성별']), 고용형태: s(item['고용형태']), 생년월일: birth,
-      '진단 구분': surveyType as '일반' | '다면', '피진단자와의 관계': relation, '피진단자 성명': targetName, '피진단자 사번': targetId,
+      '진단 구분': surveyType as '일반' | '다면', '피진단자와의 관계': relation, '피진단자 성명': targetName, '피진단자 사번': targetId, 이메일: email,
     });
   });
 

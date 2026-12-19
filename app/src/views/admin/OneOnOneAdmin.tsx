@@ -5,12 +5,17 @@ import { api, ApiError } from '../../api';
 import type { Assignment, SurveySession } from '../../types';
 import { Icon, fmtDay, useUI } from '../../ui';
 import { stamp } from '../../excel';
+import { ShareBar } from './SharedResults';
 import {
   analyzeOneOnOne, compareOo, isOneOnOne, OO_QUESTIONS, OO_RULES, OO_TYPE_ORDER, OO_TYPES, SUBSCALES,
   type OoResult, type OoRow, type OoType, type Unit,
 } from '../../oneonone';
 
-interface Props { sessions: SurveySession[]; assignments: Assignment[] }
+interface Props {
+  sessions: SurveySession[]; assignments: Assignment[];
+  /** 경영진·그룹사 HR: 인재경영실이 공유한 결과(읽기 전용) */
+  shared?: { rows: OoRow[]; sessionId: string; label: string };
+}
 
 const TABS = ['요약', '4분면 맵', '팀별 유형·솔루션', '영역·문항', '정기성 분포', '교차 분석', '서술형', '응답률', '리더 리포트', '연도 비교'] as const;
 type Tab = (typeof TABS)[number];
@@ -27,9 +32,9 @@ function TypeChip({ t }: { t: OoType | null }) {
   return <span className={`chip ${OO_TYPES[t].tone}`}>{OO_TYPES[t].priority ? '★ ' : ''}{t}</span>;
 }
 
-export default function OneOnOneAdmin({ sessions, assignments }: Props) {
+export default function OneOnOneAdmin({ sessions, assignments, shared }: Props) {
   const ui = useUI();
-  const list = useMemo(() => sessions.filter(isOneOnOne).sort((a, b) => b.startDate.localeCompare(a.startDate)), [sessions]);
+  const list = useMemo(() => sessions.filter((s) => isOneOnOne(s) && (!shared || s.id === shared.sessionId)).sort((a, b) => b.startDate.localeCompare(a.startDate)), [sessions, shared]);
   const [sid, setSid] = useState('');
   const [company, setCompany] = useState('');
   const [rows, setRows] = useState<OoRow[] | null>(null);
@@ -42,6 +47,7 @@ export default function OneOnOneAdmin({ sessions, assignments }: Props) {
 
   const load = async () => {
     if (!sid) return;
+    if (shared) { setRows(shared.rows); setParticipants([]); return; }
     setBusy(true); setRows(null);
     try {
       const [r, p] = await Promise.all([api.oneOnOneResults(sid), api.submissions(sid)]);
@@ -51,7 +57,7 @@ export default function OneOnOneAdmin({ sessions, assignments }: Props) {
   };
   useEffect(() => { load(); }, [sid]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const res = useMemo<OoResult | null>(() => (session && rows ? analyzeOneOnOne({ session, rows, assignments, participants, company: company || undefined }) : null), [session, rows, assignments, participants, company]);
+  const res = useMemo<OoResult | null>(() => (session && rows ? analyzeOneOnOne({ session, rows, assignments, participants: shared ? undefined : participants, company: company || undefined }) : null), [session, rows, assignments, participants, company, shared]);
   const companies = useMemo(() => [...new Set((rows || []).map((r) => r.그룹사명).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [rows]);
 
   if (!list.length) return <div className="card pad-lg empty">아직 1on1 진단 회차가 없습니다. [SSI 1on1] 화면에서 회차를 만들고 명단을 올려 주세요.</div>;
@@ -74,12 +80,13 @@ export default function OneOnOneAdmin({ sessions, assignments }: Props) {
             </select>
           </div>
           <div className="btns">
-            <button className="btn line" onClick={load} disabled={busy}><Icon name="refresh" className="icon sm" />새로고침</button>
+            {!shared && <button className="btn line" onClick={load} disabled={busy}><Icon name="refresh" className="icon sm" />새로고침</button>}
             <button className="btn" onClick={() => res && exportOo(res)} disabled={!res || !res.n}><Icon name="download" className="icon sm" />분석 엑셀</button>
           </div>
         </div>
+        {!shared && <ShareBar kind="oneonone" sessionId={sid} defaultLabel={session ? `${session.title} 결과` : ''} />}
         <div className="tabs" role="tablist" aria-label="1on1 분석 화면">
-          {TABS.map((t) => <button key={t} role="tab" aria-selected={tab === t} className={`tab ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>{t}</button>)}
+          {TABS.filter((t) => !shared || (t !== '응답률' && t !== '연도 비교')).map((t) => <button key={t} role="tab" aria-selected={tab === t} className={`tab ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>{t}</button>)}
         </div>
       </section>
 

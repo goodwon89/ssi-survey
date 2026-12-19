@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Crown, KeyRound, LayoutGrid, LogOut, Moon, RefreshCw, ShieldCheck, Sun } from 'lucide-react';
 import { api, auth, IS_PREVIEW, type AuthState } from './api';
 import { atLeast, moduleKey, moduleOf, type Assignment, type Module, type StaffUser, type SurveySession } from './types';
@@ -10,22 +10,26 @@ import InviteAccept from './views/InviteAccept';
 import ChangePassword from './views/ChangePassword';
 import Dashboard, { type StartTarget } from './views/Dashboard';
 import Survey from './views/Survey';
+import { ConsentGate } from './views/Consent';
+import type { DashboardItem } from './types';
 const AdminHome = lazy(() => import('./views/admin/AdminHome'));
 const SessionEdit = lazy(() => import('./views/admin/SessionEdit'));
+import { suggestKey } from './views/admin/suggestKey';
 const SessionResults = lazy(() => import('./views/admin/SessionResults'));
 const Analysis = lazy(() => import('./views/admin/Analysis'));
 const Hub = lazy(() => import('./views/admin/Hub'));
 const Accounts = lazy(() => import('./views/admin/Accounts'));
 const OneOnOneAdmin = lazy(() => import('./views/admin/OneOnOneAdmin'));
 const CompanyHome = lazy(() => import('./views/admin/CompanyHome'));
+const SharedResults = lazy(() => import('./views/admin/SharedResults'));
 
 type View =
   | { name: 'login' }
   | { name: 'dashboard' }
   | { name: 'survey'; sessionId: string; target: StartTarget | null }
-  | { name: 'success' }
+  | { name: 'success'; sessionId: string }
   | { name: 'hub' }
-  | { name: 'group' | 'oo' | 'analysis' | 'ooAnalysis' | 'groupProgress' | 'ooProgress' }
+  | { name: 'group' | 'oo' | 'analysis' | 'ooAnalysis' | 'groupProgress' | 'ooProgress' | 'groupShared' | 'ooShared' }
   | { name: 'edit'; session: SurveySession }
   | { name: 'results'; session: SurveySession }
   | { name: 'accounts' };
@@ -57,8 +61,9 @@ function useTheme() {
 const SCREEN_TITLES: Record<View['name'], string> = {
   login: '로그인', dashboard: '내 진단', survey: '진단 참여', success: '제출 완료', hub: '홈', group: 'Group Survey', oo: 'SSI 1on1',
   edit: '진단 상세 설정', results: '참여 현황', analysis: 'Group Survey 분석', ooAnalysis: 'SSI 1on1 분석', accounts: '계정·권한 관리',
-  groupProgress: 'Group Survey 참여 현황', ooProgress: 'SSI 1on1 참여 현황',
+  groupProgress: 'Group Survey 참여 현황', ooProgress: 'SSI 1on1 참여 현황', groupShared: 'Group Survey 결과', ooShared: 'SSI 1on1 결과',
 };
+const IDLE_MIN = { staff: 30, user: 60 };
 const homeOf = (s: AuthState | null): View => (!s ? { name: 'login' } : s.role === 'staff' ? { name: 'hub' } : { name: 'dashboard' });
 const inviteFromHash = () => window.location.hash.match(/^#\/invite\/([A-Za-z0-9_-]{40,64})/)?.[1] || '';
 
@@ -80,7 +85,9 @@ export default function App() {
   // 이미 열린 탭에 링크를 붙여 넣어도(주소의 # 부분만 바뀜) 비밀번호 설정 화면으로
   useEffect(() => { const on = () => { const t = inviteFromHash(); if (t) setInvite(t); }; window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, []);
 
-  const signIn = (s: AuthState) => { auth.set(s); setWho(s); setView(homeOf(s)); ui.toast(s.role === 'staff' ? `${s.user.name}님, 환영합니다.` : `${s.name} 님, 환영합니다.`); };
+  // 환영 알림은 띄우지 않음(머리글에 이름이 보이고, 알림이 버튼을 가림)
+  const signIn = (s: AuthState) => { auth.set(s); setWho(s); setView(homeOf(s)); };
+  const [errors24h, setErrors24h] = useState(0);
 
   const logout = useCallback(async () => {
     const cur = auth.get();
@@ -99,11 +106,29 @@ export default function App() {
     setView({ name: 'login' });
   }, [ui]);
 
+  // 일정 시간 아무 조작이 없으면 자동 로그아웃(공용 PC 대비). 응답은 임시저장되어 있음
+  useEffect(() => {
+    if (!who) return;
+    const limit = IDLE_MIN[who.role === 'staff' ? 'staff' : 'user'] * 60000;
+    let last = Date.now();
+    const bump = () => { last = Date.now(); };
+    const evs = ['pointerdown', 'keydown', 'scroll'] as const;
+    evs.forEach((e) => window.addEventListener(e, bump, { passive: true }));
+    const t = window.setInterval(async () => {
+      if (Date.now() - last < limit) return;
+      window.clearInterval(t);
+      await api.logout(); auth.clear(); setWho(null); setUsers(null); setSessions([]); setAssignments([]);
+      setView({ name: 'login' });
+      ui.alert('자동 로그아웃', `${limit / 60000}분 동안 사용하지 않아 로그아웃했습니다. 작성하던 응답은 임시저장되어 있습니다.`);
+    }, 30000);
+    return () => { window.clearInterval(t); evs.forEach((e) => window.removeEventListener(e, bump)); };
+  }, [who?.token]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const loadStaff = useCallback(async (notify = false) => {
     setSyncing(true);
     try {
       const d = await api.adminLoad();
-      setSessions(d.sessions); setAssignments(d.assignments);
+      setSessions(d.sessions); setAssignments(d.assignments); setErrors24h(d.errors24h || 0);
       const cur = auth.get();
       if (cur?.role === 'staff') { const next = { ...cur, user: d.me }; auth.set(next); setWho(next); }
       if (d.me.role === 'GROUP_HR') api.listUsers().then(setUsers).catch(() => setUsers(null));
@@ -137,7 +162,8 @@ export default function App() {
       return { id, title: `${y} SSI 1on1 진단`, startDate: t, endDate: end, createdAt: '', ...OO_PRESET, questions: [...OO_PRESET.questions], sectionHeaders: [...(OO_PRESET.sectionHeaders || [])] };
     }
     const end = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
-    return { id: 'S' + Math.random().toString(36).substring(2, 8).toUpperCase(), title: '', description: '', guidanceText: '', type: '조직문화', surveyType: '일반', startDate: t, endDate: end, createdAt: '', questions: [], sectionHeaders: [] };
+    const base = { type: '조직문화', surveyType: '일반' as const, startDate: t };
+    return { id: suggestKey(base, sessions.map((x) => x.id)), title: '', description: '', guidanceText: '', ...base, endDate: end, createdAt: '', questions: [], sectionHeaders: [] };
   };
 
   // 초대·재설정 링크는 로그인 여부와 관계없이 먼저 처리하고, 토큰은 주소에서 곧바로 지움
@@ -146,20 +172,24 @@ export default function App() {
     return <InviteAccept token={invite} onCancel={() => { leave(); if (!who) setView({ name: 'login' }); }} onDone={(s) => { leave(); signIn(s); }} />;
   }
   if (view.name === 'login' || !who) return <><a className="skip" href="#main">본문 바로가기</a><Login onLoggedIn={signIn} /></>;
+  if (who.role === 'user' && who.consented === false) {
+    return <ConsentGate name={who.name} onLogout={logout} onDone={() => { const n = { ...who, consented: true }; auth.set(n); setWho(n); }} />;
+  }
 
   // ---------- 권한 ----------
   const hr = me?.role === 'GROUP_HR';
   const lv = (m: Module) => (me ? me.access[moduleKey(m)] : 'none');
   const canManage = (m: Module) => hr && atLeast(lv(m), 'edit');
-  const canAnalyze = (m: Module) => !!me && me.role !== 'AFFILIATE_MANAGER' && (m === '1on1' ? atLeast(lv(m), 'view') : hr && atLeast(lv(m), 'view'));
+  const canAnalyze = (m: Module) => hr && atLeast(lv(m), 'view');
   const openModule = (m: Module, page: 'manage' | 'analysis' | 'progress') => {
     if (page === 'analysis' && canAnalyze(m)) return setView({ name: m === 'group' ? 'analysis' : 'ooAnalysis' });
     if (page === 'manage' && canManage(m)) return setView({ name: m === 'group' ? 'group' : 'oo' });
+    if (page === 'analysis' && !hr) return setView({ name: m === 'group' ? 'groupShared' : 'ooShared' });
     setView({ name: m === 'group' ? 'groupProgress' : 'ooProgress' });
   };
   const backTo = (s: SurveySession) => openModule(moduleOf(s), 'manage');
-  const viewModule: Module | null = ['group', 'analysis', 'groupProgress'].includes(view.name) ? 'group'
-    : ['oo', 'ooAnalysis', 'ooProgress'].includes(view.name) ? '1on1'
+  const viewModule: Module | null = ['group', 'analysis', 'groupProgress', 'groupShared'].includes(view.name) ? 'group'
+    : ['oo', 'ooAnalysis', 'ooProgress', 'ooShared'].includes(view.name) ? '1on1'
     : (view.name === 'edit' || view.name === 'results') ? moduleOf(view.session) : null;
   const go = (fn: () => void) => (e: React.MouseEvent) => { e.preventDefault(); fn(); };
 
@@ -169,6 +199,7 @@ export default function App() {
     if (canManage(m)) items.push({ name: m === 'group' ? 'group' : 'oo', label: m === 'group' ? '진단 관리' : '회차·명단 관리' });
     else items.push({ name: m === 'group' ? 'groupProgress' : 'ooProgress', label: '참여 현황' });
     if (canAnalyze(m)) items.push({ name: m === 'group' ? 'analysis' : 'ooAnalysis', label: '분석' });
+    else if (atLeast(lv(m), 'view')) items.push({ name: m === 'group' ? 'groupShared' : 'ooShared', label: '결과 보고서' });
     return items;
   };
   const navCurrent = (n: View['name']) => view.name === n || ((view.name === 'edit' || view.name === 'results') && (n === 'group' || n === 'oo'));
@@ -190,7 +221,7 @@ export default function App() {
             <b>{me && viewModule ? MODULE_TITLE[viewModule] : 'SSI Survey'}<i>.</i></b>
             {me && viewModule && <span className="brand-sub hide-sm">SSI Survey</span>}
           </a>
-          <nav className="nav" aria-label="주 메뉴">
+          <nav className={`nav ${me ? "" : "nav-user"}`} aria-label="주 메뉴">
             {me ? (
               viewModule ? moduleNav(viewModule).map((it) => (
                 <a key={it.name} href="#" aria-current={navCurrent(it.name) ? 'page' : undefined} onClick={go(() => setView({ name: it.name } as View))}>{it.label}</a>
@@ -224,28 +255,19 @@ export default function App() {
       <main id="main" className={`wrap ${me ? 'wide' : ''}`} tabIndex={-1}>
         <Suspense fallback={<div className="empty">불러오는 중…</div>}>
         {view.name === 'dashboard' && who.role === 'user' && (
-          <Dashboard name={who.name} onAuthLost={authLost} onStart={(sessionId, target) => setView({ name: 'survey', sessionId, target })} />
+          <Dashboard name={who.name} empId={who.empId} onAuthLost={authLost} onStart={(sessionId, target) => setView({ name: 'survey', sessionId, target })} />
         )}
         {view.name === 'survey' && who.role === 'user' && (
           <Survey sessionId={view.sessionId} target={view.target} me={{ empId: who.empId, name: who.name }}
-            onBack={() => setView({ name: 'dashboard' })} onDone={() => setView({ name: 'success' })} onAuthLost={authLost} />
+            onBack={() => setView({ name: 'dashboard' })} onDone={(sid) => setView({ name: 'success', sessionId: sid })} onAuthLost={authLost} />
         )}
-        {view.name === 'success' && (
-          <div className="done card pad-lg stack s24">
-            <div className="ok-mark"><Icon name="checkCircle" /></div>
-            <div className="stack s8">
-              <h1>수고하셨습니다.</h1>
-              <p className="muted">{who.role === 'user' ? who.name : '임직원'} 님의 진단 결과가<br />안전하게 전송되었습니다.</p>
-            </div>
-            <div className="btns stack-sm" style={{ justifyContent: 'center' }}>
-              <button className="btn" onClick={() => setView({ name: 'dashboard' })}><Icon name="back" className="icon sm" />대시보드로 돌아가기</button>
-              <button className="btn line" onClick={logout}>기기에서 로그아웃</button>
-            </div>
-          </div>
+        {view.name === 'success' && who.role === 'user' && (
+          <Success name={who.name} sessionId={view.sessionId} onDashboard={() => setView({ name: 'dashboard' })} onLogout={logout}
+            onNext={(sid, t) => setView({ name: 'survey', sessionId: sid, target: t })} />
         )}
 
         {me && view.name === 'hub' && (
-          <Hub me={me} sessions={sessions} users={hr ? users : null} onAccounts={() => setView({ name: 'accounts' })} onOpen={openModule} />
+          <Hub me={me} sessions={sessions} users={hr ? users : null} errors24h={hr ? errors24h : 0} onAccounts={() => setView({ name: 'accounts' })} onOpen={openModule} />
         )}
         {me && (view.name === 'group' || view.name === 'oo') && (
           <>
@@ -262,11 +284,17 @@ export default function App() {
           </>
         )}
         {me && view.name === 'edit' && (
+          <>
+          <Head label={MODULE_TITLE[moduleOf(view.session)]} title={view.session.createdAt ? `회차 수정 · ${view.session.title}` : '새 회차'} />
           <SessionEdit initial={view.session} sessions={sessions} onBack={() => backTo(view.session)}
             onSaved={(list) => { setSessions(list); backTo(view.session); }} />
+          </>
         )}
         {me && view.name === 'results' && (
+          <>
+          <Head label={MODULE_TITLE[moduleOf(view.session)]} title="참여 현황" />
           <SessionResults session={view.session} assignments={assignments} setAssignments={setAssignments} onBack={() => backTo(view.session)} />
+          </>
         )}
         {me && view.name === 'analysis' && canAnalyze('group') && (
           <>
@@ -280,10 +308,16 @@ export default function App() {
             <OneOnOneAdmin sessions={sessions} assignments={assignments} />
           </>
         )}
+        {me && (view.name === 'groupShared' || view.name === 'ooShared') && (
+          <>
+            <Head label={me.role === 'AFFILIATE_MANAGER' ? `${me.company} HR` : me.roleLabel} title="결과 보고서" />
+            <SharedResults key={view.name} module={view.name === 'groupShared' ? 'group' : '1on1'} me={me} sessions={sessions} />
+          </>
+        )}
         {me && view.name === 'accounts' && hr && (
           <>
             <div className="page-head"><span className="label">인재경영실</span><h1>계정·권한 관리</h1></div>
-            <Accounts me={me} companies={[...new Set(assignments.map((a) => a.그룹사명 || '').filter(Boolean))]} onResetAll={resetAll} onUsers={setUsers} />
+            <Accounts me={me} onResetAll={resetAll} onUsers={setUsers} />
           </>
         )}
         </Suspense>
@@ -297,5 +331,38 @@ export default function App() {
       </footer>
       {pwOpen && <ChangePassword onClose={() => setPwOpen(false)} onDone={() => { setPwOpen(false); ui.toast('비밀번호를 바꿨습니다.'); }} />}
     </>
+  );
+}
+
+/** 제출 완료: 같은 진단에서 남은 평가 대상이 있으면 바로 이어서 */
+function Success({ name, sessionId, onDashboard, onLogout, onNext }: {
+  name: string; sessionId: string; onDashboard: () => void; onLogout: () => void; onNext: (sid: string, t: StartTarget | null) => void;
+}) {
+  const [items, setItems] = useState<DashboardItem[] | null>(null);
+  useEffect(() => { api.dashboard().then(setItems).catch(() => setItems([])); }, []);
+  const same = items?.find((x) => x.session.id === sessionId);
+  const nextT = same?.targets?.find((t) => !t.submitted) || null;
+  const leftHere = same?.targets ? same.targets.filter((t) => !t.submitted).length : 0;
+  const other = items?.find((x) => x.session.id !== sessionId && (x.targets ? x.targets.some((t) => !t.submitted) : !x.general?.submitted));
+  const headRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { headRef.current?.focus(); }, []);
+  return (
+    <div className="done card pad-lg stack s24">
+      <div className="ok-mark"><Icon name="checkCircle" /></div>
+      <div className="stack s8">
+        <h1 ref={headRef} tabIndex={-1}>제출했습니다.</h1>
+        <p className="muted">{name} 님, 시간 내 참여해 주셔서 감사합니다.</p>
+        {leftHere > 0 && <p className="small">이 진단에서 평가할 리더가 <b>{leftHere}명</b> 남았습니다.</p>}
+      </div>
+      <div className="btns stack-sm" style={{ justifyContent: 'center' }}>
+        {nextT ? (
+          <button className="btn" onClick={() => onNext(sessionId, nextT)}>다음 대상: {nextT.name}({nextT.relation}) 시작</button>
+        ) : other ? (
+          <button className="btn" onClick={onDashboard}>남은 진단 보기</button>
+        ) : null}
+        <button className={`btn ${nextT || other ? 'line' : ''}`} onClick={onDashboard}><Icon name="back" className="icon sm" />내 진단</button>
+        <button className="btn ghost" onClick={onLogout}>로그아웃</button>
+      </div>
+    </div>
   );
 }

@@ -6,7 +6,7 @@ import { analysisDemoRows, DEMO_SESSIONS } from './analysisDemo';
 import { OO_PRESET } from '../oneonone';
 import { ooDemoRoster, ooDemoRows } from './ooDemo';
 
-const KEY = 'ssi-survey-preview-store-v4';
+const KEY = 'ssi-survey-preview-store-v5';
 export const PREVIEW_ADMIN_PASSWORD = 'preview-2027';
 
 function kstDate(offsetDays: number) {
@@ -59,7 +59,7 @@ function seed() {
 
   // 예시 인물(가상) — 실제 임직원 정보가 아닙니다.
   const base = (사번: string, 이름: string, 그룹사명: string, 직위: string, 직책: string, 생년월일: string, 팀: string) =>
-    ({ 사번, 이름, 그룹사명, '본부(실)': '경영지원본부', 팀, 직위, 직책, 입사일: '2018-03-02', 직군: '경영지원', 한국나이: '35', 성별: '남', 고용형태: '정규직', 생년월일 });
+    ({ 사번, 이름, 그룹사명, '본부(실)': '경영지원본부', 팀, 직위, 직책, 입사일: '2018-03-02', 직군: '경영지원', 한국나이: '35', 성별: '남', 고용형태: '정규직', 생년월일, 이메일: `e${사번}@example.com` });
   const hong = base('2027001', '홍길동', '상상인', '과장', '팀장', '900115', '인사팀');
   const kim = base('2027002', '김철수', '상상인', '사원', '', '950302', '인사팀');
   const park = base('2027003', '박지성', '상상인', '부장', '본부장', '850707', '경영지원본부');
@@ -71,7 +71,7 @@ function seed() {
     { ...park, '진단 구분': '다면', '피진단자와의 관계': '상사', '피진단자 성명': '홍길동', '피진단자 사번': '2027001' },
     { ...hong, '진단 구분': '다면', '피진단자와의 관계': '구성원', '피진단자 성명': '박지성', '피진단자 사번': '2027003' },
   ];
-  const cols = ['sessionId', '사번', '이름', '그룹사명', '본부(실)', '팀', '직위', '직책', '입사일', '직군', '한국나이', '성별', '고용형태', '생년월일', '진단 구분', '피진단자와의 관계', '피진단자 성명', '피진단자 사번'];
+  const cols = ['sessionId', '사번', '이름', '그룹사명', '본부(실)', '팀', '직위', '직책', '입사일', '직군', '한국나이', '성별', '고용형태', '생년월일', '진단 구분', '피진단자와의 관계', '피진단자 성명', '피진단자 사번', '이메일'];
   const sh = gas.sheet_('assignments');
   general.forEach((r) => sh.appendRow(cols.map((c) => (c === 'sessionId' ? 'C2027' : (r as Record<string, string>)[c] ?? ''))));
   multi.forEach((r) => sh.appendRow(cols.map((c) => (c === 'sessionId' ? 'L2027' : (r as Record<string, string>)[c] ?? ''))));

@@ -1,8 +1,8 @@
-import { useMemo, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import { api, ApiError } from '../../api';
 import { downloadEmployeeTemplate, parseAssignments, MULTI_RULE, type UploadPreview } from '../../excel';
 import * as XLSX from 'xlsx';
-import { GROUP_COMPANIES, moduleOf, type Assignment, type Module, type SurveySession } from '../../types';
+import { GROUP_COMPANIES, moduleOf, sessionStatus, type Assignment, type Module, type SessionStatus, type SurveySession } from '../../types';
 import { Icon, fmtDay, useUI } from '../../ui';
 
 interface Props {
@@ -17,41 +17,60 @@ interface Props {
   module: Module;
 }
 
+const STATUS_TONE: Record<SessionStatus, string> = { '준비': 'line', '진행 중': 'ok', '마감': '', '보관': 'line' };
+
 export default function AdminHome({ sessions, assignments, setSessions, setAssignments, onEdit, onNew, onResults, onAnalysis, module }: Props) {
   const ui = useUI();
   const [uploadSessionId, setUploadSessionId] = useState('');
-  const [manual, setManual] = useState(false);
-  const [manualId, setManualId] = useState('');
   const [filter, setFilter] = useState('all');
   const [busy, setBusy] = useState(false);
   const oo = module === '1on1';
-  const mine = useMemo(() => sessions.filter((s) => moduleOf(s) === module), [sessions, module]);
+  const [showArchived, setShowArchived] = useState(false);
+  const [cos, setCos] = useState<string[]>(GROUP_COMPANIES);
+  useEffect(() => { api.listCompanies().then((l) => setCos(l.filter((c) => c.active).map((c) => c.name))).catch(() => { /* 기본 목록 */ }); }, []);
+  const all = useMemo(() => sessions.filter((s) => moduleOf(s) === module).sort((a, b) => (b.startDate || '').localeCompare(a.startDate || '')), [sessions, module]);
+  const archivedN = all.filter((s) => s.archived).length;
+  const mine = useMemo(() => all.filter((s) => showArchived || !s.archived), [all, showArchived]);
   const mineIds = useMemo(() => new Set(mine.map((s) => s.id)), [mine]);
   const [preview, setPreview] = useState<(UploadPreview & { key: string; file: string }) | null>(null);
 
-  const targetKey = manual ? manualId.trim() : uploadSessionId;
+  const targetKey = uploadSessionId;
   const filtered = useMemo(() => assignments.filter((a) => (filter === 'all' ? mineIds.has(a.sessionId || '') : filter === '__none__' ? !a.sessionId : a.sessionId === filter)), [assignments, filter, mineIds]);
 
+  const archive = async (s: SurveySession, on: boolean) => {
+    if (on) {
+      const ok = await ui.confirm({ title: '회차 보관', message: `[${s.id}] ${s.title}\n목록과 임직원 화면에서 숨깁니다. 응답·명단은 그대로 남고 분석에도 쓸 수 있습니다. 언제든 보관을 풀 수 있습니다.`, confirmText: '보관', cancelText: '취소' });
+      if (!ok) return;
+    }
+    try { setSessions(await api.archiveSession(s.id, on)); ui.toast(on ? '보관했습니다.' : '보관을 풀었습니다.'); }
+    catch (e) { ui.alert('처리하지 못했습니다', (e as Error).message); }
+  };
   const removeSession = async (s: SurveySession) => {
+    let imp: { assignments: number; responses: number; shares: number };
+    try { imp = await api.sessionImpact(s.id); } catch (e) { return ui.alert('확인하지 못했습니다', (e as Error).message); }
+    if (imp.responses > 0) {
+      const ok = await ui.confirm({ title: '삭제할 수 없는 회차', message: `응답이 ${imp.responses.toLocaleString()}건 있어 지울 수 없습니다. 대신 [보관]하면 목록과 임직원 화면에서 숨기고 응답은 남깁니다.`, confirmText: '보관하기', cancelText: '닫기' });
+      if (ok) archive(s, true);
+      return;
+    }
     const ok = await ui.confirm({
-      title: '진단 세션 삭제',
-      message: '정말 삭제하시겠습니까? 관련 데이터는 유지되지만 목록에서는 보이지 않게 됩니다. (운영 환경에서는 삭제보다 종료일 수정을 권장합니다)',
+      title: '회차 삭제',
+      message: `[${s.id}] ${s.title}\n회차와 대상자 명단 ${imp.assignments.toLocaleString()}건을 함께 지웁니다. 아직 응답은 없습니다. 되돌릴 수 없습니다.`,
       confirmText: '삭제', cancelText: '취소', danger: true, typeToConfirm: s.id,
     });
     if (!ok) return;
-    try { setSessions(await api.deleteSession(s.id)); ui.toast('해당 진단 세션이 성공적으로 삭제되었습니다.'); }
-    catch (e) { ui.alert('오류', `삭제 중에 오류가 발생했습니다: ${(e as Error).message}`); }
+    try { setSessions(await api.deleteSession(s.id)); setAssignments(assignments.filter((a) => a.sessionId !== s.id)); ui.toast('회차를 삭제했습니다.'); }
+    catch (e) { ui.alert('삭제하지 못했습니다', (e as Error).message); }
   };
 
   const upload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!targetKey) { ui.alert('알림', '업로드하기 전에 대상자를 참여시킬 진단 키를 먼저 선택하거나 입력해 주세요.'); return; }
+    if (!targetKey) { ui.alert('회차를 먼저 골라 주세요', '명단을 넣을 회차를 고른 뒤 파일을 올려 주세요.'); return; }
     const sess = sessions.find((x) => x.id === targetKey);
-    const companies = [...new Set([...GROUP_COMPANIES, ...assignments.map((a) => a.그룹사명 || '').filter(Boolean)])];
     try {
-      const p = await parseAssignments(file, assignments, sess?.surveyType || '일반', companies);
+      const p = await parseAssignments(file, assignments, sess?.surveyType || '일반', cos);
       setPreview({ ...p, key: targetKey, file: file.name });
     } catch { ui.alert('오류', '파일 처리 중 오류가 발생했습니다. 엑셀 파일(.xlsx)인지 확인해 주세요.'); }
   };
@@ -61,7 +80,7 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
     setBusy(true);
     try {
       setAssignments(await api.uploadAssignments(preview.key, preview.rows));
-      ui.alert('업로드 완료', `${preview.rows.length}건(사번 기준 ${preview.people}명)을 진단 키 [${preview.key}]에 저장했습니다.`);
+      ui.alert('업로드 완료', `${preview.rows.length}건(사번 기준 ${preview.people}명)을 회차 [${preview.key}]에 저장했습니다.`);
       setPreview(null);
     } catch (err) { ui.alert('업로드 실패', err instanceof ApiError ? err.message : '명단을 저장하지 못했습니다.'); }
     finally { setBusy(false); }
@@ -79,100 +98,92 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
     <>
       <section className="card admin-section">
         <div className="row between">
-          <h2>{oo ? '1on1 진단 회차' : '진단 세션 관리'}</h2>
+          <h2>{oo ? '1on1 회차' : '진단 회차'}</h2>
           <div className="btns">
-            <button className="btn sm line" onClick={onAnalysis}><Icon name="chart" className="icon sm" />{oo ? '1on1 분석' : '진단 분석'}</button>
-            <button className="btn sm" onClick={onNew}>{oo ? '+ 새 회차 만들기' : '+ 신규 진단 생성'}</button>
+            {archivedN > 0 && <label className="check small"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />보관한 회차도 보기 ({archivedN})</label>}
+            <button className="btn sm line" onClick={onAnalysis}><Icon name="chart" className="icon sm" />분석</button>
+            <button className="btn sm" onClick={onNew}>+ 새 회차</button>
           </div>
         </div>
-        <div className="list">
-          {mine.map((s) => (
+        <div className="list session-list">
+          {mine.map((s) => {
+            const st = sessionStatus(s);
+            const n = new Set(assignments.filter((a) => a.sessionId === s.id).map((a) => a.사번)).size;
+            return (
             <div className="list-item" key={s.id}>
               <div className="grow stack s8">
                 <div className="row">
-                  <span className="chip line mono">진단 키 {s.id}</span>
-                  <span className="chip acc">{oo ? 'SSI 1on1' : s.type}</span>
-                  {!oo && <span className="chip">{s.surveyType === '다면' ? '다면진단' : '일반진단'}</span>}
+                  <span className={`chip ${STATUS_TONE[st]}`}>{st}</span>
+                  <span className="chip line mono">{s.id}</span>
+                  {!oo && <span className="chip">{s.type}{s.surveyType === '다면' ? ' · 다면' : ''}</span>}
                   <span className="small faint mono">{fmtDay(s.startDate)} ~ {fmtDay(s.endDate)}</span>
                 </div>
-                <b>{s.title}</b>
+                <b className="li-title">{s.title}</b>
+                <span className="small faint">대상 {n.toLocaleString()}명 · 응답 {(s.responses ?? 0).toLocaleString()}건{(s.responses ?? 0) > 0 ? ' · 문항 잠김' : ''}</span>
               </div>
               <div className="btns">
-                <button className="btn sm sec2" onClick={() => onResults(s)}>참여 현황</button>
-                <button className="btn sm line" onClick={() => onEdit(s)}>{oo ? '기간·안내 수정' : '수정 / 문항관리'}</button>
-                <button className="btn sm ghost" style={{ color: 'var(--bad)' }} onClick={() => removeSession(s)}>삭제</button>
+                <button className="btn sm" onClick={() => onResults(s)}>참여 현황</button>
+                <button className="btn sm line" onClick={() => onEdit(s)}>{(s.responses ?? 0) > 0 || oo ? '기간·안내 수정' : '수정·문항'}</button>
+                {s.archived
+                  ? <button className="btn sm ghost" onClick={() => archive(s, false)}>보관 풀기</button>
+                  : <button className="btn sm ghost" onClick={() => ((s.responses ?? 0) > 0 ? archive(s, true) : removeSession(s))} style={(s.responses ?? 0) > 0 ? undefined : { color: 'var(--bad)' }}>{(s.responses ?? 0) > 0 ? '보관' : '삭제'}</button>}
               </div>
             </div>
-          ))}
-          {mine.length === 0 && <div className="empty">{oo ? '아직 1on1 진단 회차가 없습니다. [+ 새 회차 만들기]로 시작해 주세요. (매년 3월 운영 권장)' : '등록된 진단이 없습니다.'}</div>}
+            );
+          })}
+          {mine.length === 0 && <div className="empty">{oo ? '아직 1on1 회차가 없습니다. [+ 새 회차]로 시작해 주세요. (매년 3월 운영 권장)' : '아직 진단 회차가 없습니다. [+ 새 회차]로 시작해 주세요.'}</div>}
         </div>
       </section>
 
       <section className="card admin-section">
         <div className="row between">
-          <h2>진단 대상자 명단 업로드 (공통)</h2>
-          <button className="btn sm line" onClick={downloadEmployeeTemplate}><Icon name="download" className="icon sm" />양식 다운로드</button>
+          <h2>대상자 명단 올리기</h2>
+          <div className="btns">
+            {oo ? <button className="btn sm line" onClick={() => downloadEmployeeTemplate('1on1')}><Icon name="download" className="icon sm" />1on1 명단 양식</button> : <>
+              <button className="btn sm line" onClick={() => downloadEmployeeTemplate('culture')}><Icon name="download" className="icon sm" />조직문화 양식</button>
+              <button className="btn sm line" onClick={() => downloadEmployeeTemplate('leader')}><Icon name="download" className="icon sm" />리더십 다면 양식</button></>}
+          </div>
         </div>
 
         <div className="grid g2" style={{ gap: 24 }}>
           <div className="stack s16">
-            <p>엑셀 파일을 통해 진단 배정 명단을 대량 업로드할 수 있습니다.</p>
-            {oo && (
-              <div className="banner warn" style={{ flexDirection: 'column', gap: 4 }}>
-                <b>1on1 진단 명단 유의사항</b>
-                <span style={{ fontWeight: 500 }}>대상은 성과관리를 진행하는 그룹사 전 구성원입니다. [진단 구분]은 '일반'으로 둡니다. 응답에는 사번·이름 대신 명단의 <b>그룹사·본부(실)·팀·직위·직책</b>과 <b>입사일로 계산한 근속 구간</b>만 남으므로, 이 열을 정확히 채워 주세요. 팀이 비어 있으면 본부 단위로 묶입니다.</span>
+            {oo ? (
+              <div className="well stack s8 small">
+                <b>1on1 명단에 필요한 열</b>
+                <p className="muted">그룹사명 · 사번 · 이름 · 본부(실) · 팀 · 직위 · 직책 · 입사일 · 생년월일 · 진단 구분(일반) · 이메일(선택)</p>
+                <p className="muted">응답에는 사번·이름 대신 <b>그룹사·본부(실)·팀·직위·직책</b>과 <b>입사일로 계산한 근속 구간</b>만 남습니다. 팀이 비어 있으면 본부 단위로 묶입니다. 대상은 성과관리를 진행하는 그룹사 구성원입니다.</p>
+              </div>
+            ) : (
+              <div className="well stack s8 small">
+                <b>Group Survey 명단에 필요한 열</b>
+                <p className="muted">공통: 그룹사명 · 사번 · 이름 · 본부(실) · 팀 · 직위 · 직책 · 입사일 · 직군 · 한국나이 · 성별 · 고용형태 · 생년월일 · 진단 구분 · 이메일(선택)</p>
+                <details>
+                  <summary className="small">조직문화(일반)와 리더십(다면) 입력 방법</summary>
+                  <div className="stack s8" style={{ marginTop: 8 }}>
+                    <p className="muted"><span className="chip">조직문화</span> [진단 구분]은 '일반'. 피진단자 열은 비워 둡니다.</p>
+                    <p className="muted"><span className="chip acc">리더십 다면</span> [진단 구분]은 '다면'. [피진단자와의 관계·성명·사번]을 모두 채웁니다. 관계는 본인 / 상사 / 동료 / 구성원 중 하나이고, 한 사람이 여러 리더를 평가하면 리더마다 한 줄씩 씁니다.</p>
+                  </div>
+                </details>
               </div>
             )}
-            <div className="banner info" style={{ flexDirection: 'column', gap: 4 }}>
-              <b>최근 업데이트된 파일 형식 (총 17개 열 필수)</b>
-              <span style={{ fontWeight: 500 }}>그룹사명 | 사번 | 이름 | 본부(실) | 팀 | 직위 | 직책 | 입사일 | 직군 | 한국나이 | 성별 | 고용형태 | <u>생년월일</u> | <u>진단 구분</u> | <u>피진단자와의 관계</u> | <u>피진단자 성명</u> | <u>피진단자 사번</u></span>
-            </div>
-
-            <div className="well stack s8 small">
-              <b>일반 / 다면 진단별 업로드 유의사항</b>
-              <div><span className="chip">일반진단</span> <b>본인 자가 진단 평가 대상자</b>
-                <p className="muted">- [진단 구분] 열에 <b>'일반'</b>을 입력합니다.<br />- 피진단자 관련 열(관계/성명/사번)은 빈칸(선택입력)으로 두시면 됩니다.</p>
-              </div>
-              <div><span className="chip acc">다면진단</span> <b>피진단자 배정 방식 평가 대상자</b>
-                <p className="muted">- [진단 구분] 열에 반드시 <b>'다면'</b>을 정확히 기재해야 합니다.<br />
-                  - <b>[피진단자와의 관계] [피진단자 성명] [피진단자 사번]</b> 열은 <b style={{ color: 'var(--bad)' }}>절대 누락 없이 필수</b>로 채우셔야 합니다.<br />
-                  - 피진단자와의 관계 입력 구분: <b>본인 / 상사 / 동료 / 구성원</b> (총 4가지 중 정확히 일치하게 입력)<br />
-                  - 한 명의 평가자가 여러 명을 다면 진단할 경우, <b>사번을 반복하여 여러 개 행(평가 대상당 1개 행)</b>으로 입력해야 합니다.</p>
-              </div>
-              <div><span className="chip warn">공통</span> <b>생년월일</b>
-                <p className="muted">- 6자리(예: 900115)로 입력합니다. 임직원 최초 로그인 확인에 쓰이며, 결과 파일에는 들어가지 않습니다.</p>
-              </div>
-            </div>
+            <p className="tiny faint">생년월일 6자리(예: 900115)는 최초 로그인 확인에만 쓰고 결과 파일에는 넣지 않습니다. 그룹사명은 [그룹사 목록]과 같아야 합니다.</p>
 
             <div className="stack s8">
-              <span className="flabel"><span className="steps-num">1</span>명단을 올릴 진단 선택</span>
+              <span className="flabel"><span className="steps-num">1</span>명단을 넣을 회차 고르기</span>
               <div className="field">
-                <label htmlFor="up-sess" className="small">진단 세션 선택</label>
-                <select id="up-sess" value={manual ? '__manual__' : uploadSessionId} onChange={(e) => {
-                  if (e.target.value === '__manual__') { setManual(true); setUploadSessionId(''); }
-                  else { setManual(false); setUploadSessionId(e.target.value); }
-                }}>
-                  <option value="">진단을 선택해 주세요</option>
-                  {mine.map((s) => <option key={s.id} value={s.id}>[{s.id}] {s.title} ({oo ? '1on1' : s.surveyType})</option>)}
-                  <option value="__manual__">진단 키 직접 입력</option>
+                <label htmlFor="up-sess" className="small">회차</label>
+                <select id="up-sess" value={uploadSessionId} onChange={(e) => setUploadSessionId(e.target.value)}>
+                  <option value="">회차를 고르세요</option>
+                  {all.filter((s) => !s.archived).map((s) => <option key={s.id} value={s.id}>[{s.id}] {s.title} ({oo ? '1on1' : s.surveyType})</option>)}
                 </select>
               </div>
-              {(manual || uploadSessionId) && (
-                <div className="field">
-                  <label htmlFor="up-key" className="small">진단 키</label>
-                  <input id="up-key" type="text" className="mono" value={manual ? manualId : uploadSessionId} disabled={!manual}
-                    onChange={(e) => setManualId(e.target.value.replace(/[^a-zA-Z0-9\-_]/g, '').toUpperCase())}
-                    placeholder="영문·숫자로 입력해 주세요" />
-                  <span className="help">{manual ? '입력한 진단 키로 명단을 저장합니다. 같은 키의 진단 세션을 만들어야 임직원에게 보입니다.' : '선택한 진단의 키로 명단을 저장합니다.'}</span>
-                </div>
-              )}
             </div>
 
             <div className="stack s8">
-              <span className="flabel"><span className="steps-num">2</span>명단 엑셀 올리기 (.xlsx, .xls) — 저장 전에 검토 화면이 나옵니다</span>
+              <span className="flabel"><span className="steps-num">2</span>엑셀 파일 올리기 (.xlsx) — 저장 전에 검토 화면이 나옵니다</span>
               <label className="drop">
                 <input type="file" accept=".xlsx,.xls" onChange={upload} disabled={busy} />
-                <Icon name="upload" /><br />{busy ? '업로드 중…' : '클릭하거나 업로드할 엑셀 파일을 드래그하세요'}
+                <Icon name="upload" /><br />{busy ? '올리는 중…' : '눌러서 파일을 고르거나 여기로 끌어 놓으세요'}
               </label>
             </div>
 
@@ -198,7 +209,7 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
                 {preview.errors.length > 0 && (
                   <div className="stack s8">
                     <b className="small" style={{ color: 'var(--bad)' }}>오류 {preview.errors.length}건 — 고친 뒤 다시 올려 주세요</b>
-                    <div className="scroll-box stack s8" style={{ maxHeight: 200 }}>
+                    <div className="scroll-box stack s8" style={{ maxHeight: 200 }} tabIndex={0} role="region" aria-label="오류 목록">
                       {preview.errors.map((x, i) => <p key={i} className="small" style={{ color: 'var(--bad)' }}>{x.row ? <b className="mono">{x.row}행 </b> : null}{x.msg}</p>)}
                     </div>
                   </div>
@@ -206,7 +217,7 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
                 {preview.warnings.length > 0 && (
                   <div className="stack s8">
                     <b className="small" style={{ color: 'var(--warn)' }}>확인 필요 {preview.warnings.length}건 — 저장은 가능합니다</b>
-                    <div className="scroll-box stack s8" style={{ maxHeight: 200 }}>
+                    <div className="scroll-box stack s8" style={{ maxHeight: 200 }} tabIndex={0} role="region" aria-label="확인 필요 목록">
                       {preview.warnings.map((x, i) => <p key={i} className="small" style={{ color: 'var(--warn)' }}>{x.row ? <b className="mono">{x.row}행 </b> : null}{x.msg}</p>)}
                     </div>
                   </div>
@@ -250,11 +261,11 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
               <label htmlFor="flt" className="small">진단별 보기</label>
               <select id="flt" value={filter} onChange={(e) => setFilter(e.target.value)}>
                 <option value="all">{oo ? '1on1 회차 전체' : 'Group Survey 전체'}</option>
-                <option value="__none__">진단 키 없음</option>
+                <option value="__none__">회차 없음</option>
                 {mine.map((s) => <option key={s.id} value={s.id}>[{s.id}] {s.title} ({oo ? '1on1' : s.surveyType})</option>)}
               </select>
             </div>
-            <div className="scroll-box list">
+            <div className="scroll-box list" tabIndex={0} role="region" aria-label="등록된 대상자 목록">
               {filtered.slice(0, 500).map((a, i) => (
                 <div className="list-item" key={i} style={{ padding: '10px 12px' }}>
                   <div className="grow">
@@ -268,7 +279,7 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
                   <span className="chip mono">{a.사번}</span>
                 </div>
               ))}
-              {filtered.length > 500 && <p className="tiny faint" style={{ textAlign: 'center' }}>처음 500건만 보입니다. 진단 키로 걸러 보세요.</p>}
+              {filtered.length > 500 && <p className="tiny faint" style={{ textAlign: 'center' }}>처음 500건만 보입니다. 회차로 걸러 보세요.</p>}
               {filtered.length === 0 && <div className="empty">등록된 대상자가 없습니다.</div>}
             </div>
           </div>

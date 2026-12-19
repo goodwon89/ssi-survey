@@ -60,9 +60,9 @@ ok(l1.ok && l1.data.status === 'needPassword', '생년월일(다른 표기) 확�
 ok(C({ action: 'setPassword', setupToken: l1.data.setupToken, password: 'short1' }).error?.includes('8자'), '짧은 비밀번호 거부');
 ok(C({ action: 'setPassword', setupToken: l1.data.setupToken, password: 'onlyletters' }).error?.includes('영문과 숫자'), '숫자 없는 비밀번호 거부');
 ok(C({ action: 'setPassword', setupToken: l1.data.setupToken, password: 'pw900115x' }).error?.includes('생년월일'), '생년월일 포함 거부');
-const sp = C({ action: 'setPassword', setupToken: l1.data.setupToken, password: 'Hello2027' });
+const sp = C({ action: 'setPassword', setupToken: l1.data.setupToken, password: 'Hello2027', consent: true });
 ok(sp.ok && sp.data.token, '비밀번호 설정 후 바로 로그인');
-ok(!C({ action: 'setPassword', setupToken: l1.data.setupToken, password: 'Again2027' }).ok, '설정 토큰 재사용 불가');
+ok(!C({ action: 'setPassword', setupToken: l1.data.setupToken, password: 'Again2027', consent: true }).ok, '설정 토큰 재사용 불가');
 ok(C({ action: 'login', company: '상상인', empId: 'A001', secret: '900115' }).error?.includes('비밀번호가 일치하지'), '설정 후에는 생년월일로 로그인 불가');
 const l2 = C({ action: 'login', company: '상상인', empId: 'A001', secret: 'Hello2027' });
 ok(l2.ok && l2.data.status === 'ok', '설정한 비밀번호로 로그인');
@@ -210,7 +210,17 @@ console.log('SSI 1on1');
   let ceo = C({ action: 'listUsers', token: AT }).data.find((u: any) => u.email === 'ceo@ssi.test');
   C({ action: 'saveUser', token: AT, user: { ...ceo, role: 'GROUP_OWNER', status: 'ACTIVE' } });
   const OT = C({ action: 'staffLogin', id: 'ceo@ssi.test', password: 'Owner-pass-2027' }).data.token;
-  ok(C({ action: 'oneOnOneResults', token: OT, sessionId: 'O27' }).ok, '경영진: 1on1 익명 분석 조회');
+  ok(C({ action: 'oneOnOneResults', token: OT, sessionId: 'O27' }).code === 'FORBIDDEN', '경영진: 원자료 직접 조회 불가(공유본으로)');
+  ok(C({ action: 'listShares', token: OT }).data.length === 0, '경영진: 공유 전에는 볼 결과 없음');
+  ok(C({ action: 'shareResult', token: KT, kind: 'oneonone', sessionId: 'O27', audience: 'owner', label: 'x' }).code === 'FORBIDDEN', '공유는 인재경영실만');
+  const shs = C({ action: 'shareResult', token: AT, kind: 'oneonone', sessionId: 'O27', audience: 'owner', label: '1on1 결과(경영진)' }).data;
+  const shCo = C({ action: 'shareResult', token: AT, kind: 'oneonone', sessionId: 'O27', audience: '엠아이텍', label: '1on1 결과(엠아이텍)' });
+  ok(shs.length === 1 && shCo.ok, '인재경영실: 경영진·그룹사 공유본 만들기');
+  const oShares = C({ action: 'listShares', token: OT }).data;
+  ok(oShares.length === 1 && oShares[0].audience === 'owner', '경영진: 경영진용 공유본만 보임');
+  ok(C({ action: 'sharedOneOnOne', token: OT, id: oShares[0].id }).data.length === 1, '경영진: 공유된 1on1 결과 열기');
+  ok(C({ action: 'listShares', token: KT }).data.length === 0, '그룹사 HR: 다른 그룹사 공유본은 안 보임');
+  ok(C({ action: 'sharedOneOnOne', token: KT, id: shCo.data[0].id }).code === 'FORBIDDEN', '그룹사 HR: 남의 공유본 열기 불가');
   ok(C({ action: 'adminLoad', token: OT }).data.sessions.every((s: any) => s.type === '1on1'), '경영진: Group Survey 기본 비공개');
   ceo = C({ action: 'listUsers', token: AT }).data.find((u: any) => u.email === 'ceo@ssi.test');
   C({ action: 'saveUser', token: AT, user: { ...ceo, permissions: { group: 'view', oneonone: 'view' } } });
@@ -237,11 +247,63 @@ console.log('SSI 1on1');
   ok(C({ action: 'acceptInvite', token: relink.token, password: 'Master-pass-2030' }).ok, '총괄관리자 분실·잠금 → 스프레드시트 메뉴 링크로 복구');
 }
 
+console.log('운영 보호');
+ok((store.mail || []).some((m) => m.subject.includes('가입 승인 요청')), '가입 신청 → 총괄관리자 메일 알림');
+{
+  const c27 = C({ action: 'adminLoad', token: AT }).data.sessions.find((x: any) => x.id === 'C27');
+  ok(c27.responses > 0, '회차별 응답 수 표시');
+  const q2 = [...c27.questions]; q2[0] = { ...q2[0], text: '바뀐 문항' };
+  ok(C({ action: 'saveSession', token: AT, session: { ...c27, questions: q2 } }).error?.includes('문항'), '응답 있는 회차: 문항 수정 거부');
+  ok(C({ action: 'saveSession', token: AT, session: { ...c27, title: '조직문화(수정)', endDate: kst(20) } }).ok, '응답 있는 회차: 기간·제목은 수정 가능');
+  ok(C({ action: 'saveSession', token: AT, session: { ...c27, id: 'bad id!' } }).error?.includes('영문'), '회차 코드 형식 검사');
+  ok(C({ action: 'deleteSession', token: AT, sessionId: 'C27' }).error?.includes('보관'), '응답 있는 회차 삭제 거부');
+  const imp = C({ action: 'sessionImpact', token: AT, sessionId: 'C27' }).data;
+  ok(imp.responses > 0 && imp.assignments > 0, '삭제 전 영향 건수');
+  ok(C({ action: 'archiveSession', token: AT, sessionId: 'OLD', archived: true }).data.find((x: any) => x.id === 'OLD').archived, '회차 보관');
+  ok(C({ action: 'uploadAssignments', token: AT, sessionId: 'OLD', rows: [{ ...person('Z1', '오타', '상상인증권ㅋ', '900101'), '진단 구분': '일반' }] }).error?.includes('그룹사 목록에 없는'), '명단의 그룹사명 오타 거부');
+  const cos = C({ action: 'listCompanies', token: AT }).data;
+  ok(cos.length === 9 && cos[0].name === '상상인', '그룹사 목록(기본 9개사)');
+  ok(C({ action: 'saveCompanies', token: AT, companies: [...cos, { name: '새회사', active: true }] }).data.length === 10 && C({ action: 'companies' }).data.includes('새회사'), '총괄: 그룹사 추가 → 로그인 목록 반영');
+  C({ action: 'saveCompanies', token: AT, companies: cos });
+  // 임시저장(서버)
+  C({ action: 'uploadAssignments', token: AT, sessionId: 'C27', rows: [{ ...person('A001', '가나다', '상상인', '900115'), '진단 구분': '일반', 이메일: 'a001@ssi.test' }, { ...person('A002', '라마바', '상상인', '900116'), '진단 구분': '일반', 이메일: 'A002@SSI.test' }, { ...person('A003', '사아자', '엠아이텍', '900117'), '진단 구분': '일반', 이메일: 'bad-mail' }] });
+  const ut = C({ action: 'login', company: '상상인', empId: 'A001', secret: 'Hello2027' });
+  ok(ut.ok && ut.data.consented === true, '로그인 결과에 동의 여부');
+  const T = ut.data.token;
+  ok(C({ action: 'saveDraft', token: T, sessionId: 'C27', answers: { q1: 4 }, pledged: true }).ok, '응답 임시저장(서버)');
+  const dr = C({ action: 'loadDraft', token: T, sessionId: 'C27' }).data;
+  ok(dr.answers.q1 === 4 && dr.pledged === true, '다른 기기에서 이어쓰기');
+  ok(C({ action: 'saveDraft', token: T, sessionId: 'O27', answers: { q4: 'x' } }).data === false, '1on1은 서버에 임시저장 안 함(익명)');
+  // 독려 메일
+  const dry = C({ action: 'remindMail', token: AT, sessionId: 'C27', dryRun: true }).data;
+  ok(dry.pending === 2 && dry.withEmail === 1, '독려 대상 미리보기(제출자 제외, 이메일 형식 검사)', dry);
+  ok(C({ action: 'remindMail', token: AT, sessionId: 'C27', body: '' }).error?.includes('본문'), '메일 본문 필수');
+  const sent = C({ action: 'remindMail', token: AT, sessionId: 'C27', company: '상상인', subject: '참여 부탁', body: '{이름}님, 마감 전 참여 부탁드립니다.' }).data;
+  const last = (store.mail || []).slice(-1)[0];
+  ok(sent.sent === 1 && last.to === 'a002@ssi.test' && last.body.startsWith('라마바님'), '독려 메일 발송({이름} 치환)');
+  // 그룹사 HR 비밀번호 초기화(자사만)
+  C({ action: 'register', email: 'mi@ssi.test', name: '엠담당', requestedCompany: '엠아이텍', password: 'Affiliate-2027m' });
+  const mi = C({ action: 'listUsers', token: AT }).data.find((u: any) => u.email === 'mi@ssi.test');
+  C({ action: 'saveUser', token: AT, user: { ...mi, role: 'AFFILIATE_MANAGER', company: '엠아이텍', status: 'ACTIVE' } });
+  const MT = C({ action: 'staffLogin', id: 'mi@ssi.test', password: 'Affiliate-2027m' }).data.token;
+  ok(C({ action: 'resetPassword', token: MT, empId: 'A001' }).error?.includes('자사'), '그룹사 HR: 다른 회사 임직원 초기화 불가');
+  // 기록·파기·예시 정리
+  ok(C({ action: 'listLog', token: AT }).data.some((r: any) => r.action === 'remindMail'), '작업 기록 조회');
+  ok(C({ action: 'listLog', token: MT }).code === 'FORBIDDEN', '작업 기록은 인재경영실만');
+  const pv = C({ action: 'purgePreview', token: AT, years: 3 }).data;
+  ok(Array.isArray(pv.sessions) && pv.sessions.length === 0, '보유 기간 지난 회차 미리보기(없음)');
+  ok(C({ action: 'purgeOld', token: AT, years: 3, confirmText: 'x' }).error?.includes('파기'), '파기는 확인 문구 필요');
+  C({ action: 'uploadAssignments', token: AT, sessionId: 'OLD', rows: [{ ...person('DM27001', '예시(더미)', '상상인', '900101'), '진단 구분': '일반' }] });
+  ok(C({ action: 'cleanDemo', token: AT, confirmText: '예시 정리' }).data.removed === 1, '예시(DM27) 정리');
+}
+
 console.log('잠금 · 초기화');
 for (let i = 0; i < 5; i++) C({ action: 'login', company: '상상인', empId: 'A001', secret: 'Wrong0000' });
 ok(C({ action: 'login', company: '상상인', empId: 'A001', secret: 'Hello2027' }).error?.includes('로그인이 제한'), '5회 실패 → 잠금');
 ok(C({ action: 'resetPassword', token: AT, empId: 'a001' }).ok, '관리자 비밀번호 초기화');
-const l3 = C({ action: 'login', company: '상상인', empId: 'A001', secret: '900115' });
+const lc = C({ action: 'login', company: '상상인', empId: 'A001', secret: '900115' });
+ok(C({ action: 'setPassword', setupToken: lc.data.setupToken, password: 'Hello2028' }).error?.includes('동의'), '개인정보 동의 없이 비밀번호 설정 불가');
+const l3 = lc;
 ok(l3.ok && l3.data.status === 'needPassword', '초기화 후 생년월일로 다시 시작(잠금도 해제)');
 
 const re = C({ action: 'uploadAssignments', token: AT, sessionId: 'C27', rows: [{ ...person('D004', '차카타', '상상인', '880808'), '진단 구분': '일반' }] });

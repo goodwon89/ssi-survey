@@ -45,12 +45,12 @@ with sync_playwright() as p:
     # 1on1 분석, Group Survey 분석 진입
     pg.click("button:has-text('SSI Survey 홈')"); pg.wait_for_selector(".pick-grid")
     ok(pg.locator("nav.nav a").count() == 0, "홈: 기능 메뉴 없이 기능 선택만")
-    pg.click(".mod-card:has-text('SSI 1on1') .mod-cta-btn"); pg.wait_for_selector("text=1on1 진단 회차")
+    pg.click(".mod-card:has-text('SSI 1on1') .mod-cta-btn"); pg.wait_for_selector("text=1on1 회차")
     ok(pg.locator(".brand b").inner_text().startswith("SSI 1on1"), "1on1 안: 머리글이 SSI 1on1")
     navs = pg.locator("nav.nav a").all_inner_texts(); ok(navs == ["회차·명단 관리", "분석"], "1on1 안: 메뉴는 1on1 화면만 " + str(navs))
     pg.screenshot(path=f"{S}/08a-oo-manage.png")
     pg.click("nav.nav a:has-text('분석')"); pg.wait_for_selector("[role=tab]:has-text('4분면 맵')"); ok(True, "1on1 분석 열림")
-    pg.click("button:has-text('SSI Survey 홈')"); pg.click(".mod-card:has-text('Group Survey') .mod-cta-btn"); pg.wait_for_selector("text=진단 세션 관리")
+    pg.click("button:has-text('SSI Survey 홈')"); pg.click(".mod-card:has-text('Group Survey') .mod-cta-btn"); pg.wait_for_selector("text=진단 회차")
     ok(pg.locator(".brand b").inner_text().startswith("Group Survey") and "SSI 1on1" not in pg.locator("nav.nav").inner_text(), "Group Survey 안: 1on1 메뉴 없음")
     pg.screenshot(path=f"{S}/08-group-manage.png")
     out(pg)
@@ -67,7 +67,7 @@ with sync_playwright() as p:
     staff(pg, "owner@ssi.test"); pg.wait_for_selector(".home-grid"); pg.wait_for_timeout(500)
     ok(pg.locator(".mod-card").count() == 1 and "SSI 1on1" in pg.locator(".mod-card").inner_text(), "경영진: SSI 1on1만(Group Survey 기본 없음)")
     pg.screenshot(path=f"{S}/10-hub-owner.png", full_page=True)
-    pg.click(".mod-card .mod-cta-btn"); pg.wait_for_selector("[role=tab]:has-text('4분면 맵')"); ok(True, "경영진: 1on1 분석 조회")
+    pg.click(".mod-card button:has-text('결과 보고서')"); pg.wait_for_selector(".share-list, .empty"); ok(pg.locator("[role=tab]:has-text('4분면 맵')").count() == 0, "경영진: 원자료 분석 대신 공유 결과 보고서")
     out(pg)
     # 그룹사 HR
     staff(pg, "sangsangin@ssi.test"); pg.wait_for_selector(".home-grid"); pg.wait_for_timeout(500)
@@ -84,7 +84,7 @@ with sync_playwright() as p:
     out(pg)
     # 임직원
     pg.click(".seg button:has-text('진단 참여')"); pg.select_option("#company", "상상인"); pg.fill("#emp", "2027001"); pg.fill("#secret", "900115"); pg.click("form button[type=submit]")
-    pg.wait_for_selector("#pw1"); pg.fill("#pw1", "Hello2027"); pg.fill("#pw2", "Hello2027"); pg.click("button:has-text('비밀번호 저장 후 시작')")
+    pg.wait_for_selector("#pw1"); pg.fill("#pw1", "Hello2027"); pg.fill("#pw2", "Hello2027"); pg.check(".consent input"); pg.click("button:has-text('비밀번호 저장 후 시작')")
     pg.wait_for_selector(".hdr .brand img"); pg.wait_for_selector("article"); ok(pg.locator("#dash-group").count() + pg.locator("#dash-1on1").count() == 2, "임직원: 기능별로 나눠 표시"); ok(pg.locator(".brand img").count() == 1, "임직원: 같은 머리글")
     pg.screenshot(path=f"{S}/13-employee.png", full_page=True)
     # 다크·모바일
