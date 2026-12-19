@@ -6,6 +6,7 @@ import type { StartTarget } from './Dashboard';
 import { personalize } from '../personalize';
 import { clearDraft, draftKey, loadDraft, saveDraft } from '../drafts';
 import { isOneOnOne } from '../oneonone';
+import { useTexts } from '../texts';
 
 type Ans = string | number | string[];
 const isEmpty = (v: Ans | undefined) => v === undefined || (Array.isArray(v) ? v.length === 0 : String(v).trim() === '');
@@ -20,22 +21,9 @@ interface Props {
   onAuthLost: () => void;
 }
 
-const pledgeText = (oo: boolean) => `나는 이번 ${oo ? '1on1 진단' : '진단'}에 과장이나 편견 없이 솔직하고 성실하게 답할 것을 서약합니다.`;
-
-// 응답 보호 안내 (익명 대신 실제 운영 방식 그대로)
-const PROTECT_SHORT = '응답은 통계로만 보고하며, 응답 때문에 불이익을 받는 일은 없습니다.';
-const protectLong = (multi: boolean) =>
-  '응답은 통계로만 보고하며, 3명 미만 집단의 결과는 따로 공개하지 않습니다. ' +
-  '개별 응답은 인재경영실 진단 담당자만 확인하고, 리더나 소속 조직에는 전달하지 않습니다. ' +
-  (multi ? '평가 대상 리더에게도 누가 어떻게 응답했는지 알리지 않습니다. ' : '') +
-  '응답 때문에 불이익을 받는 일은 없으니 평소 느끼신 그대로 답해 주세요.';
-
-// SSI 1on1 — 「1on1 운영 현황 분석 및 문화 정착 방안」 p.4 운영 원칙
+// 서약·보호 안내·소요 시간은 [계정·권한 관리 → 안내 문구]에서 바꿀 수 있음(texts.ts 기본값)
 const OO_PROTECT_SHORT = '응답은 사번·이름과 분리해 저장하며, 5명 이상 모인 팀 단위로만 집계합니다. 평가에는 쓰지 않습니다.';
-const OO_PROTECT_LONG =
-  '응답 내용은 사번·이름 없이 소속과 직위만 남겨 저장하고, 누가 참여했는지는 따로 기록합니다. 두 기록은 서로 이어지지 않습니다. ' +
-  '결과는 5명 이상 모인 팀 단위로만 보며, 5명이 안 되는 팀은 본부로 합쳐 봅니다. 리더에게 누가 어떻게 답했는지 알리지 않고, 평가에도 쓰지 않습니다. ' +
-  '최근 3개월 동안 실제로 겪은 그대로 답해 주세요.';
+const PROTECT_SHORT = '응답은 통계로만 보고하며, 응답 때문에 불이익을 받는 일은 없습니다.';
 
 interface Part { title: string; subtitle?: string; start: number; end: number }
 /** 영역(섹션)별로 한 화면씩. 섹션 정보가 없으면 12문항씩 */
@@ -55,6 +43,7 @@ function partsOf(s: SurveySession): Part[] {
 
 export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLost }: Props) {
   const ui = useUI();
+  const tx = useTexts();
   const [session, setSession] = useState<SurveySession | null>(null);
   const [answers, setAnswers] = useState<Record<string, Ans>>({});
   const [pledged, setPledged] = useState(false);
@@ -78,7 +67,7 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
       try {
         const s = await api.getSession(sessionId);
         if (s.questions.some((q) => q.text.includes('예시 문항입니다.'))) {
-          await ui.alert('진단 불가', '이 진단에는 아직 실제 문항이 등록되지 않았습니다. 인재경영실에 문의해 주세요.');
+          await ui.alert('아직 열 수 없는 진단입니다', '이 진단에는 아직 실제 문항이 등록되지 않았습니다. 인재경영실에 문의해 주세요.');
           return onBack();
         }
         const valid = new Set(s.questions.map((q) => q.id));
@@ -105,7 +94,7 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
         setSession(s);
       } catch (e) {
         if (e instanceof ApiError && e.code === 'AUTH') return onAuthLost();
-        await ui.alert('진단 불가', (e as Error).message);
+        await ui.alert('진단을 열 수 없습니다', (e as Error).message);
         onBack();
       }
     })();
@@ -261,7 +250,7 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
         <div className="survey-main" ref={topRef}>
           {page === 0 && (
             <header className="stack s12 survey-head">
-              <span className="label">{oo ? 'SSI 1on1 · 익명 진단' : multi ? '리더십 다면진단' : session.type}</span>
+              <span className="label">{oo ? 'SSI 1on1 · 익명 진단' : multi ? '리더십 다면진단' : session.type} · {tx(oo ? 'oo.duration' : 'group.duration')} 정도 · 중간에 나가도 저장됩니다</span>
               <h1>{session.title}</h1>
               {restored > 0 && <p className="banner info small" role="status">작성하던 응답 {restored}개를 불러왔습니다.</p>}
               <details className="intro">
@@ -314,10 +303,10 @@ export default function Survey({ sessionId, target, me, onBack, onDone, onAuthLo
             <div className="modal-h"><h2 id="oath-h">시작하기 전에</h2></div>
             <div className="modal-b stack s16">
               <p className="muted">{oo ? 'SSI 1on1 진단은 1on1이 정해진 주기로 열리는지, 대화가 실제로 도움이 되는지를 팀 단위로 살펴 개선 방향을 정하기 위한 진단입니다.' : '이 진단은 임직원의 솔직한 의견을 바탕으로 조직문화와 리더십을 개선하기 위해 실시합니다.'}</p>
-              <div className="banner info" style={{ fontWeight: 500 }}><span>{oo ? OO_PROTECT_LONG : protectLong(multi)}</span></div>
+              <div className="banner info" style={{ fontWeight: 500 }}><span>{tx(oo ? 'oo.protect' : 'group.protect')}</span></div>
               <label className={`pledge ${pledged ? 'on' : ''}`}>
                 <input type="checkbox" checked={pledged} onChange={(e) => setPledged(e.target.checked)} data-autofocus />
-                <span>{pledgeText(oo)}</span>
+                <span>{tx(oo ? 'oo.pledge' : 'group.pledge')}</span>
               </label>
               <p className="tiny faint">한 번 서약하면 이 진단을 다시 열 때는 묻지 않습니다.</p>
             </div>

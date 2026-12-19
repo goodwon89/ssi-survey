@@ -4,6 +4,7 @@ import { downloadEmployeeTemplate, parseAssignments, MULTI_RULE, type UploadPrev
 import * as XLSX from 'xlsx';
 import { GROUP_COMPANIES, moduleOf, sessionStatus, type Assignment, type Module, type SessionStatus, type SurveySession } from '../../types';
 import { Icon, fmtDay, useUI } from '../../ui';
+import { autoMulti, copyAsGeneral, downloadRows, peopleOf, rowsToFile } from '../../rosterTools';
 
 interface Props {
   sessions: SurveySession[];
@@ -32,7 +33,8 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
   const archivedN = all.filter((s) => s.archived).length;
   const mine = useMemo(() => all.filter((s) => showArchived || !s.archived), [all, showArchived]);
   const mineIds = useMemo(() => new Set(mine.map((s) => s.id)), [mine]);
-  const [preview, setPreview] = useState<(UploadPreview & { key: string; file: string }) | null>(null);
+  const [preview, setPreview] = useState<(UploadPreview & { key: string; file: string; generated?: Partial<Assignment>[]; note?: string }) | null>(null);
+  const [srcId, setSrcId] = useState('');
 
   const targetKey = uploadSessionId;
   const filtered = useMemo(() => assignments.filter((a) => (filter === 'all' ? mineIds.has(a.sessionId || '') : filter === '__none__' ? !a.sessionId : a.sessionId === filter)), [assignments, filter, mineIds]);
@@ -72,7 +74,32 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
     try {
       const p = await parseAssignments(file, assignments, sess?.surveyType || '일반', cos);
       setPreview({ ...p, key: targetKey, file: file.name });
-    } catch { ui.alert('오류', '파일 처리 중 오류가 발생했습니다. 엑셀 파일(.xlsx)인지 확인해 주세요.'); }
+    } catch { ui.alert('파일을 읽지 못했습니다', '엑셀 파일(.xlsx)인지 확인한 뒤 다시 올려 주세요.'); }
+  };
+
+  // 명단 빠르게 만들기: 지난 회차 명단 복사 / 조직도로 다면 배정
+  const allSessions = useMemo(() => [...sessions].filter((x) => assignments.some((a) => a.sessionId === x.id)).sort((a, b) => (b.startDate || '').localeCompare(a.startDate || '')), [sessions, assignments]);
+  const targetSess = sessions.find((x) => x.id === targetKey);
+  const generate = async (mode: 'copy' | 'multi') => {
+    if (!targetKey) return ui.alert('회차를 먼저 골라 주세요', '명단을 넣을 회차를 고른 뒤 만들어 주세요.');
+    const src = assignments.filter((a) => a.sessionId === srcId);
+    if (!src.length) return ui.alert('가져올 명단을 골라 주세요', '명단이 있는 회차를 골라 주세요.');
+    let rows: Partial<Assignment>[]; let note = '';
+    if (mode === 'copy') {
+      rows = copyAsGeneral(src);
+      if (targetSess?.surveyType === '다면') return ui.alert('리더십 다면 회차입니다', '다면 회차는 [조직도로 다면 배정 만들기]를 써 주세요.');
+      note = `[${srcId}] 명단 ${rows.length}명을 복사했습니다. 입·퇴사자는 엑셀로 받아 고친 뒤 올려 주세요.`;
+    } else {
+      const r = autoMulti(peopleOf(src));
+      rows = r.rows;
+      note = `리더 ${r.leaders}명의 배정 ${rows.length}건을 만들었습니다(본인·상사·동료 최대 3명·구성원). 동료를 바꾸려면 엑셀로 받아 고친 뒤 올려 주세요.` + (r.noRater.length ? ` 평가자를 찾지 못한 리더: ${r.noRater.slice(0, 5).join(', ')}${r.noRater.length > 5 ? ` 외 ${r.noRater.length - 5}명` : ''}` : '');
+      if (!rows.length) return ui.alert('리더를 찾지 못했습니다', "명단의 [직책]에 팀장·본부장 같은 직책이 있어야 다면 배정을 만들 수 있습니다.");
+    }
+    const name = `${targetKey}_${mode === 'copy' ? '명단' : '다면배정'}.xlsx`;
+    try {
+      const p = await parseAssignments(rowsToFile(rows, name), assignments, targetSess?.surveyType || '일반', cos);
+      setPreview({ ...p, key: targetKey, file: name, generated: rows, note });
+    } catch (e) { ui.alert('명단을 만들지 못했습니다', (e as Error).message); }
   };
 
   const commit = async () => {
@@ -119,7 +146,8 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
                   <span className="small faint mono">{fmtDay(s.startDate)} ~ {fmtDay(s.endDate)}</span>
                 </div>
                 <b className="li-title">{s.title}</b>
-                <span className="small faint">대상 {n.toLocaleString()}명 · 응답 {(s.responses ?? 0).toLocaleString()}건{(s.responses ?? 0) > 0 ? ' · 문항 잠김' : ''}</span>
+                <span className="small faint">대상 {n.toLocaleString()}명 · 응답 {(s.responses ?? 0).toLocaleString()}건{(s.responses ?? 0) > 0 ? ' · 문항 잠김' : ''}{s.autoRemind ? ' · 자동 독려 켜짐' : ''}</span>
+                {(st === '준비' || st === '진행 중') && <Checklist s={s} rows={assignments.filter((a) => a.sessionId === s.id)} />}
               </div>
               <div className="btns">
                 <button className="btn sm" onClick={() => onResults(s)}>참여 현황</button>
@@ -180,7 +208,20 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
             </div>
 
             <div className="stack s8">
-              <span className="flabel"><span className="steps-num">2</span>엑셀 파일 올리기 (.xlsx) — 저장 전에 검토 화면이 나옵니다</span>
+              <span className="flabel"><span className="steps-num">2</span>엑셀 파일 올리기 (.xlsx) 또는 지난 명단으로 만들기 — 저장 전에 검토 화면이 나옵니다</span>
+              <div className="well stack s8 quick-roster">
+                <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
+                  <div className="field" style={{ flex: '1 1 220px' }}><label htmlFor="src-sess" className="small">가져올 명단</label>
+                    <select id="src-sess" value={srcId} onChange={(e) => setSrcId(e.target.value)}>
+                      <option value="">명단이 있는 회차를 고르세요</option>
+                      {allSessions.filter((x) => x.id !== targetKey).map((x) => <option key={x.id} value={x.id}>[{x.id}] {x.title} ({new Set(assignments.filter((a) => a.sessionId === x.id).map((a) => a.사번)).size}명)</option>)}
+                    </select></div>
+                  {targetSess?.surveyType === '다면'
+                    ? <button className="btn sm line" onClick={() => generate('multi')} disabled={!srcId || !targetKey}>조직도로 다면 배정 만들기</button>
+                    : <button className="btn sm line" onClick={() => generate('copy')} disabled={!srcId || !targetKey}>명단 복사</button>}
+                </div>
+                <span className="tiny faint">{targetSess?.surveyType === '다면' ? '가져온 명단의 그룹사·본부·팀·직책으로 본인·상사·동료·구성원 배정을 만듭니다.' : '사람마다 한 줄씩 복사합니다. 고친 내용이 있으면 엑셀로 받아 고쳐 올려 주세요.'}</span>
+              </div>
               <label className="drop">
                 <input type="file" accept=".xlsx,.xls" onChange={upload} disabled={busy} />
                 <Icon name="upload" /><br />{busy ? '올리는 중…' : '눌러서 파일을 고르거나 여기로 끌어 놓으세요'}
@@ -191,6 +232,8 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
               <div className="card tight stack s16" style={{ borderColor: preview.errors.length ? 'var(--bad)' : 'var(--accent)', boxShadow: `0 0 0 1px ${preview.errors.length ? 'var(--bad)' : 'var(--accent)'}` }} role="region" aria-label="업로드 검토">
                 <div className="stack s8">
                   <span className="label">업로드 검토 · 아직 저장하지 않았습니다</span>
+                  {preview.note && <p className="small">{preview.note}</p>}
+                  {preview.generated && <div><button className="btn xs line" onClick={() => downloadRows(preview.generated!, preview.file)}><Icon name="download" className="icon sm" />만든 명단 엑셀로 받기</button></div>}
                   <b>{preview.file} → [{preview.key}]</b>
                   <p className="small muted">
                     {preview.rows.length}건 · 사번 기준 {preview.people}명
@@ -287,5 +330,27 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
       </section>
 
     </>
+  );
+}
+
+/** 오픈 전 점검: 문항 · 명단 · 기간 · 이메일 보유 · (다면) 리더 수 */
+function Checklist({ s, rows }: { s: SurveySession; rows: Assignment[] }) {
+  const people = new Map(rows.map((r) => [r.사번, r]));
+  const withMail = [...people.values()].filter((r) => (r.이메일 || '').includes('@')).length;
+  const mailPct = people.size ? Math.round((withMail / people.size) * 100) : 0;
+  const qn = s.questions?.length ?? 0;
+  const items: [boolean, string][] = [
+    [qn > 0, qn > 0 ? `문항 ${qn}개` : '문항 없음'],
+    [people.size > 0, people.size > 0 ? `명단 ${people.size}명` : '명단 없음(임직원 화면에 안 보임)'],
+    [!!s.startDate && !!s.endDate && s.startDate <= s.endDate, `기간 ${Math.max(0, Math.round((Date.parse(s.endDate) - Date.parse(s.startDate)) / 86400000) + 1)}일`],
+    [!s.autoRemind || mailPct >= 80, `이메일 ${mailPct}%`],
+  ];
+  if (s.surveyType === '다면') { const t = new Set(rows.map((r) => r['피진단자 사번']).filter(Boolean)).size; items.push([t > 0, `평가 대상 리더 ${t}명`]); }
+  const bad = items.filter(([ok]) => !ok).length;
+  return (
+    <div className="checklist" aria-label="오픈 전 점검">
+      {items.map(([ok, t]) => <span key={t} className={`chk ${ok ? 'ok' : 'no'}`}><Icon name={ok ? 'check' : 'alert'} className="icon xs" />{t}</span>)}
+      {bad > 0 && <span className="tiny" style={{ color: 'var(--warn)' }}>확인 필요 {bad}건</span>}
+    </div>
   );
 }

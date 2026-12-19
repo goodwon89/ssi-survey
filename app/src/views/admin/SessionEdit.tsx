@@ -1,11 +1,14 @@
 import { useState, type ChangeEvent } from 'react';
-import { api, ApiError } from '../../api';
+import { ApiError } from '../../api';
 import { downloadQuestionTemplate, parseQuestions } from '../../excel';
 import { CULTURE_HEADERS, LEADERSHIP_HEADERS, PRESETS } from '../../seed';
 import { isOneOnOne, OO_PRESET } from '../../oneonone';
 import type { SectionHeader, SurveySession } from '../../types';
 import { Icon, useUI } from '../../ui';
 import { suggestKey } from './suggestKey';
+import { api, type RemindStatus } from '../../api';
+import { fmtDay } from '../../ui';
+import { useEffect } from 'react';
 
 interface Props {
   initial: SurveySession;
@@ -53,10 +56,10 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
     if (!f) return;
     try {
       const qs = await parseQuestions(f);
-      if (!qs.length) return ui.alert('알림', '엑셀 파일 형식이 올바르지 않거나 데이터가 없습니다.');
+      if (!qs.length) return ui.alert('문항을 찾지 못했습니다', '[양식 다운로드]로 받은 양식에 문항을 채워 다시 올려 주세요.');
       up({ questions: qs });
       ui.alert('업로드 완료', `${qs.length}개의 문항이 임시 저장되었습니다. [저장]를 눌러 반영하세요.`);
-    } catch { ui.alert('오류', '파일 처리 중 오류가 발생했습니다.'); }
+    } catch { ui.alert('파일을 읽지 못했습니다', '엑셀 파일(.xlsx)인지 확인한 뒤 다시 올려 주세요.'); }
   };
 
   const preset = (headers: SectionHeader[], label: string) => {
@@ -70,9 +73,9 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
   };
 
   const addHeader = () => {
-    if (!hTitle.trim()) return ui.alert('알림', '영역 제목 대제목을 입력해주세요.');
-    if (!s.questions.length) return ui.alert('알림', '영역 제목를 추가하기 전에 먼저 진단 문항을 등록해 주세요.');
-    if (!hIdx.length) return ui.alert('알림', '영역 제목를 연결할 진단 문항을 1개 이상 체크해 주세요.');
+    if (!hTitle.trim()) return ui.alert('영역 제목이 필요합니다', '영역 제목을 입력해 주세요.');
+    if (!s.questions.length) return ui.alert('문항이 없습니다', '영역을 나누기 전에 문항을 먼저 불러오거나 올려 주세요.');
+    if (!hIdx.length) return ui.alert('문항을 골라 주세요', '이 영역에 넣을 문항을 하나 이상 골라 주세요.');
     const startIndex = Math.min(...hIdx);
     const next = (s.sectionHeaders || []).filter((h) => h.startIndex !== startIndex && h.title !== hTitle.trim());
     next.push({ startIndex, title: hTitle.trim(), subtitle: hSub.trim() || undefined, questionIndices: [...hIdx].sort((a, b) => a - b) });
@@ -152,6 +155,8 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
           </div>
         </div>
       </section>
+
+      <RemindSettings s={s} exists={exists} onToggle={(v) => up({ autoRemind: v })} />
 
       {oo && (
         <section className="card admin-section stack s16">
@@ -302,5 +307,32 @@ export default function SessionEdit({ initial, sessions, onBack, onSaved }: Prop
         <button className="btn" style={{ minWidth: 200 }} onClick={save} disabled={busy}>{busy ? '저장하는 중…' : '저장'}</button>
       </div>
     </>
+  );
+}
+
+const STEP_LABEL: Record<string, string> = { open: '오픈 안내', d7: '마감 7일 전', d3: '마감 3일 전', d1: '마감 전날' };
+function RemindSettings({ s, exists, onToggle }: { s: SurveySession; exists: boolean; onToggle: (v: boolean) => void }) {
+  const [st, setSt] = useState<RemindStatus | null>(null);
+  useEffect(() => { if (exists) api.remindPreview(s.id).then(setSt).catch(() => setSt(null)); }, [exists, s.id]);
+  const day = (n: number | null) => (n === null ? s.startDate : new Date(Date.parse(s.endDate) - n * 86400000).toISOString().slice(0, 10));
+  const plan = [['open', null], ['d7', 7], ['d3', 3], ['d1', 1]] as const;
+  return (
+    <section className="card admin-section stack s12">
+      <div className="row between">
+        <div className="stack s4">
+          <h2>자동 독려 메일</h2>
+          <p className="small muted">켜 두면 아래 날짜 오전 9시에 아직 참여하지 않은 사람에게만 메일을 보냅니다. 명단의 [이메일] 열이 있는 사람만 받습니다.</p>
+        </div>
+        <label className="switch"><input type="checkbox" checked={!!s.autoRemind} onChange={(e) => onToggle(e.target.checked)} /><span>{s.autoRemind ? '켜짐' : '꺼짐'}</span></label>
+      </div>
+      <ul className="remind-plan">
+        {plan.map(([k, n]) => {
+          const sent = st?.steps.find((x) => x.step === k)?.sent;
+          return <li key={k}><span className="small strong">{STEP_LABEL[k]}</span><span className="small mono">{fmtDay(day(n))}</span><span className="tiny faint">{sent != null ? `${sent}통 보냄` : s.autoRemind ? '예정' : '-'}</span></li>;
+        })}
+      </ul>
+      {st && <p className="tiny faint">지금 미참여 {st.pending}명 중 이메일 있음 {st.withEmail}명{st.quota != null ? ` · 오늘 남은 발송 ${st.quota}통` : ' · 메일 권한 승인 전'}. 문구는 [계정·권한 관리 → 안내 문구]에서 바꿉니다.</p>}
+      {!exists && <p className="tiny faint">저장한 뒤부터 적용됩니다.</p>}
+    </section>
   );
 }

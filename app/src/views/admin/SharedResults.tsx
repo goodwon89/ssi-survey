@@ -36,7 +36,7 @@ export default function SharedResults({ module, me, sessions }: { module: Module
         {open.rows && (
           <>
             <div className="banner info small"><b>{open.meta.label}</b> · {fmtDateTime(open.meta.sharedAt)} 공유 · 5명 이상 단위만 표시</div>
-            <OneOnOneAdmin sessions={sessions} assignments={[]} shared={{ rows: open.rows, sessionId: open.meta.sessionId, label: open.meta.label }} />
+            <OneOnOneAdmin sessions={sessions} assignments={[]} me={me} shared={{ rows: open.rows, sessionId: open.meta.sessionId, label: open.meta.label }} />
           </>
         )}
       </div>
@@ -94,7 +94,7 @@ export function ShareBar({ kind, sessionId, snapshots, defaultLabel }: { kind: '
   const unshare = async (x: ShareMeta) => {
     const ok = await ui.confirm({ title: '공유 거두기', message: `'${x.label}'을(를) ${audienceLabel(x.audience)} 화면에서 내립니다.`, confirmText: '거두기', cancelText: '취소', danger: true });
     if (!ok) return;
-    try { setShares(await api.unshare(x.id)); } catch (e) { ui.alert('오류', (e as Error).message); }
+    try { setShares(await api.unshare(x.id)); } catch (e) { ui.alert('공유를 거두지 못했습니다', (e as Error).message); }
   };
 
   return (

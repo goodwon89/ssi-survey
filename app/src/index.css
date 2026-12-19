@@ -409,3 +409,30 @@ footer.ftr a{color:var(--text-2)}
   main.wrap{padding-top:12px}
 }
 @media (max-width:640px){.hdr .nav.nav-user{display:none}}
+.checklist{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+.chk{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--text-2)}
+.chk.ok .icon{color:var(--ok)}
+.chk.no{color:var(--warn)}
+.remind-plan{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.remind-plan li{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface)}
+@media (max-width:640px){.remind-plan{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.switch{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;cursor:pointer;min-height:44px}
+.switch input{width:40px;height:22px;appearance:none;border-radius:999px;background:var(--subtle);border:1px solid var(--border);position:relative;cursor:pointer;margin:0}
+.switch input::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--surface);box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .15s}
+.switch input:checked{background:var(--accent-strong);border-color:var(--accent-strong)}
+.switch input:checked::after{transform:translateX(18px)}
+.text-edit textarea{font-size:14px;line-height:1.6}
+.h3,h3.small{margin:0}
+.plan-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.plan-list li{display:grid;grid-template-columns:110px minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--subtle)}
+.plan-list li:first-child{border-top:0}
+.plan-list li.past{opacity:.55}
+.plan-list li.hint .link-btn{color:var(--warn)}
+.plan-date{font-size:13px;color:var(--text-2)}
+@media (max-width:640px){.plan-list li{grid-template-columns:84px minmax(0,1fr)}.plan-list li .micro{display:none}}
+.plan-list .link-btn{text-align:left;font-size:14px}
+.ap-item{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0}
+.sm-select{min-height:32px;padding:0 8px;font-size:12px;width:auto}
+.plan-list li.past{opacity:1}
+.plan-list li.past .plan-date,.plan-list li.past .link-btn,.plan-list li.past .micro{color:var(--text-3)}
+.quick-roster .tiny.faint{color:var(--text-2)}

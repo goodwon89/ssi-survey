@@ -8,6 +8,7 @@ import { PRESETS, withMeta } from '../../seed';
 import { GROUP_COMPANIES, type Assignment, type SurveyResult, type SurveySession } from '../../types';
 import { Icon, useUI } from '../../ui';
 import { ShareBar } from './SharedResults';
+import ActionPlans from './ActionPlans';
 
 interface Props {
   sessions: SurveySession[];
@@ -23,7 +24,7 @@ const isLeader = (s: SurveySession) => s.surveyType === '다면';
 const byStart = (a: SurveySession, b: SurveySession) => (b.startDate || '').localeCompare(a.startDate || '') || b.id.localeCompare(a.id);
 const verdictChip = (v: string) => (v === '강하게 확인' ? 'ok' : v === '확인' ? 'acc' : v === '기각' ? 'bad' : v === '판단 보류' ? 'line' : '');
 
-type Tab = '요약' | '회사별' | '가설 검증' | '핵심 문항' | '예외·자기인식' | '조직별' | '리더별' | '서술형' | '인구통계' | '전년 대비' | '데이터 점검';
+type Tab = '요약' | '회사별' | '가설 검증' | '핵심 문항' | '예외·자기인식' | '조직별' | '리더별' | '서술형' | '인구통계' | '전년 대비' | '데이터 점검' | '개선 과제';
 
 /** 화면·스냅샷에 담는 분석 묶음 */
 interface Bundle {
@@ -72,7 +73,7 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
   };
 
   const run = async () => {
-    if (!cId && !lId) return ui.alert('알림', '조직문화 또는 리더십 진단을 하나 이상 골라 주세요.');
+    if (!cId && !lId) return ui.alert('진단을 골라 주세요', '조직문화 또는 리더십 진단을 하나 이상 골라 주세요.');
     setBusy('응답을 불러와 계산하는 중입니다…');
     try {
       const r = await fetchPair(cId, lId);
@@ -81,7 +82,7 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
       nb.links = p ? loadLinks(linkKey(nb)) : [];
       setB(nb);
       setTab('요약');
-    } catch (e) { ui.alert('오류', e instanceof ApiError ? e.message : `분석 중 오류가 발생했습니다: ${(e as Error).message}`); }
+    } catch (e) { ui.alert('계산하지 못했습니다', e instanceof ApiError ? e.message : `잠시 후 다시 시도해 주세요. (${(e as Error).message})`); }
     finally { setBusy(''); }
   };
 
@@ -101,7 +102,7 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
   const saveSnap = async () => {
     if (!b) return;
     const label = snapName.trim();
-    if (!label) return ui.alert('알림', '스냅샷 이름을 입력해 주세요. 예: 2027 오너 보고(7월)');
+    if (!label) return ui.alert('스냅샷 이름이 필요합니다', '나중에 알아볼 이름을 적어 주세요. 예: 2027 오너 보고(7월)');
     setBusy('스냅샷을 저장하는 중입니다…');
     try {
       const json = JSON.stringify({ ...b, snapshot: undefined });
@@ -110,7 +111,7 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
       const list = await api.saveSnapshot(label, parts);
       setSnaps(list); setSnapName('');
       ui.toast('스냅샷을 저장했습니다. 응답이 바뀌어도 이 값은 그대로 남습니다.');
-    } catch (e) { ui.alert('오류', (e as Error).message); }
+    } catch (e) { ui.alert('스냅샷을 저장하지 못했습니다', (e as Error).message); }
     finally { setBusy(''); }
   };
   const openSnap = async () => {
@@ -121,7 +122,7 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
       const data = JSON.parse(await api.getSnapshot(meta.id)) as Bundle;
       setB({ ...data, snapshot: { id: meta.id, label: meta.label, createdAt: meta.createdAt } });
       setTab('요약');
-    } catch (e) { ui.alert('오류', (e as Error).message); }
+    } catch (e) { ui.alert('스냅샷을 열지 못했습니다', (e as Error).message); }
     finally { setBusy(''); }
   };
   const delSnap = async () => {
@@ -130,11 +131,11 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
     const okDel = await ui.confirm({ title: '스냅샷 삭제', message: `'${meta.label}' 스냅샷을 지웁니다. 되돌릴 수 없습니다.`, confirmText: '삭제', cancelText: '취소', danger: true });
     if (!okDel) return;
     try { setSnaps(await api.deleteSnapshot(meta.id)); setSnapPick(''); if (b?.snapshot?.id === meta.id) setB(null); }
-    catch (e) { ui.alert('오류', (e as Error).message); }
+    catch (e) { ui.alert('스냅샷을 지우지 못했습니다', (e as Error).message); }
   };
 
   const opt = (list: SurveySession[]) => list.map((s) => <option key={s.id} value={s.id}>{s.title} ({s.id})</option>);
-  const tabs: Tab[] = ['요약', '회사별', '가설 검증', '핵심 문항', '예외·자기인식', '조직별', '리더별', '서술형', '인구통계', ...(trend ? (['전년 대비'] as Tab[]) : []), '데이터 점검'];
+  const tabs: Tab[] = ['요약', '회사별', '가설 검증', '핵심 문항', '예외·자기인식', '조직별', '리더별', '서술형', '인구통계', ...(trend ? (['전년 대비'] as Tab[]) : []), '데이터 점검', ...(b?.res.cultureSession ? (['개선 과제'] as Tab[]) : [])];
   const res = b?.res || null;
   const [seenCos, setSeenCos] = useState<string[]>([]);
   useEffect(() => { if (b && !b.res.company) setSeenCos((x) => [...new Set([...x, ...b.res.companies.map((c) => c.co)])]); }, [b]);
@@ -210,6 +211,7 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
           {tab === '인구통계' && <Demo r={res} />}
           {tab === '전년 대비' && trend && b.prev && <Trend rows={trend} label={b.prevLabel} prev={b.prev} cur={res} links={b.links} setLinks={setLinks} locked={!!b.snapshot} />}
           {tab === '데이터 점검' && <Checks r={res} />}
+          {tab === '개선 과제' && <OrgActions r={res} sessions={sessions} canEdit />}
         </section>
       )}
 
@@ -764,9 +766,9 @@ function LegacyImport({ sessions, setSessions }: { sessions: SurveySession[]; se
 
   const pick = async (files: FileList | null) => {
     if (!files?.length) return;
-    if (!key.trim()) return ui.alert('알림', '회차 코드를 먼저 입력해 주세요.');
+    if (!key.trim()) return ui.alert('회차 코드가 필요합니다', '가져올 회차 코드를 입력해 주세요. (예: C2026)');
     const s = target();
-    if (existing && (existing.surveyType === '다면') !== (type === '리더십')) return ui.alert('알림', `${key}는 ${existing.surveyType} 진단입니다. 유형을 맞춰 주세요.`);
+    if (existing && (existing.surveyType === '다면') !== (type === '리더십')) return ui.alert('진단 유형이 다릅니다', `${key}는 ${existing.surveyType} 진단입니다. 유형을 맞춰 주세요.`);
     const all: SurveyResult[] = [], reps: LegacyFileReport[] = [], w: string[] = [];
     try {
       for (const f of Array.from(files)) {
@@ -786,7 +788,7 @@ function LegacyImport({ sessions, setSessions }: { sessions: SurveySession[]; se
 
   const doImport = async () => {
     const s = target();
-    if (!s.title) return ui.alert('알림', '진단 제목을 입력해 주세요.');
+    if (!s.title) return ui.alert('제목이 필요합니다', '진단 제목을 입력해 주세요.');
     const ok = await ui.confirm({ title: '지난 진단 가져오기', message: `${s.id} · ${s.title}에 응답 ${results.length}건을 넣습니다.${existing ? '' : '\n회차를 새로 만듭니다(종료된 기간이라 임직원 화면에는 보이지 않습니다).'}\n이미 있는 응답은 건너뜁니다.`, confirmText: '가져오기', cancelText: '취소' });
     if (!ok) return;
     try {
@@ -800,7 +802,7 @@ function LegacyImport({ sessions, setSessions }: { sessions: SurveySession[]; se
       setProgress('');
       setReports([]); setResults([]);
       ui.alert('가져오기 완료', `${s.id}: ${added}건 추가, ${skipped}건은 이미 있어 건너뛰었습니다.\n위 '분석할 진단'에서 고를 수 있습니다.`);
-    } catch (e) { setProgress(''); ui.alert('오류', (e as Error).message); }
+    } catch (e) { setProgress(''); ui.alert('가져오지 못했습니다', (e as Error).message); }
   };
 
   return (
@@ -843,7 +845,7 @@ export function SharedAnalysis({ json, label }: { json: string; label: string })
   const trend = useMemo(() => (b.prev ? compareYears(b.prev, b.res, b.links) : null), [b]);
   const [tab, setTab] = useState<Tab>('요약');
   const [report, setReport] = useState<string | null>(null);
-  const tabs: Tab[] = ['요약', '회사별', '가설 검증', '핵심 문항', '예외·자기인식', '조직별', '리더별', '서술형', '인구통계', ...(trend ? (['전년 대비'] as Tab[]) : [])];
+  const tabs: Tab[] = ['요약', '회사별', '가설 검증', '핵심 문항', '예외·자기인식', '조직별', '리더별', '서술형', '인구통계', ...(trend ? (['전년 대비'] as Tab[]) : []), ...(res.cultureSession ? (['개선 과제'] as Tab[]) : [])];
   const reportLeader = report ? res.leaders.find((l) => l.empId === report) : null;
   if (reportLeader) return <LeaderReport r={res} l={reportLeader} onClose={() => setReport(null)} />;
   if (report?.startsWith(ALL)) return <LeaderBatch r={res} co={report.slice(ALL.length)} onClose={() => setReport(null)} />;
@@ -863,6 +865,16 @@ export function SharedAnalysis({ json, label }: { json: string; label: string })
       {tab === '서술형' && <Texts r={res} onReport={setReport} />}
       {tab === '인구통계' && <Demo r={res} />}
       {tab === '전년 대비' && trend && b.prev && <Trend rows={trend} label={b.prevLabel} prev={b.prev} cur={res} links={b.links} setLinks={() => {}} locked />}
+      {tab === '개선 과제' && <OrgActions r={res} sessions={[]} canEdit={false} />}
     </section>
   );
+}
+
+/** 조직문화 결과 기준 조직(팀·본부)별 개선 과제 */
+function OrgActions({ r, sessions, canEdit }: { r: AnalysisResult; sessions: SurveySession[]; canEdit: boolean }) {
+  const sid = r.cultureSession!.id;
+  const prevIds = sessions.filter((x) => x.id !== sid && isCulture(x)).map((x) => x.id);
+  const units = r.orgs.filter((o) => o.level !== '회사').map((o) => ({ unit: `${o.co}|${o.hq}|${o.level === '팀' ? o.team : ''}`, label: orgLabel(o.co, o.hq, o.level === '팀' ? o.team : ''), score: o.total, note: `${o.level} · ${o.n}명` }));
+  const areas = Object.keys(r.orgs[0]?.areas || {});
+  return <ActionPlans sessionId={sid} prevSessionIds={prevIds} units={units} scoreLabel="조직문화 종합" fmt={f2} areas={areas} canEdit={() => canEdit} />;
 }

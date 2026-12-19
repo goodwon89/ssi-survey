@@ -4,6 +4,7 @@ import type { DashboardItem } from '../types';
 import { isOneOnOne } from '../oneonone';
 import { Icon, dday, fmtDay, useUI } from '../ui';
 import { draftCount } from '../drafts';
+import { useTexts } from '../texts';
 
 export interface StartTarget { empId: string; name: string; relation: string; position?: string }
 interface Props {
@@ -15,6 +16,7 @@ interface Props {
 
 export default function Dashboard({ name, empId, onStart, onAuthLost }: Props) {
   const ui = useUI();
+  const tx = useTexts();
   const [items, setItems] = useState<DashboardItem[] | null>(null);
 
   useEffect(() => {
@@ -62,6 +64,7 @@ export default function Dashboard({ name, empId, onStart, onAuthLost }: Props) {
                       <span className="chip acc">{oo ? '익명 진단' : multi ? '다면진단' : session.type}</span>
                       <span className="chip line mono">{fmtDay(session.startDate)} ~ {fmtDay(session.endDate)}</span>
                       <span className="chip mono">{dday(session.endDate)}</span>
+                      <span className="chip line">{tx(oo ? 'oo.duration' : 'group.duration')} 정도</span>
                     </div>
                     <h2>{session.title}</h2>
                   </div>

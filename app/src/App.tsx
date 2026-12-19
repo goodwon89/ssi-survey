@@ -2,7 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Crown, KeyRound, LayoutGrid, LogOut, Moon, RefreshCw, ShieldCheck, Sun } from 'lucide-react';
 import { api, auth, IS_PREVIEW, type AuthState } from './api';
 import { atLeast, moduleKey, moduleOf, type Assignment, type Module, type StaffUser, type SurveySession } from './types';
-import { OO_PRESET } from './oneonone';
+import { isOneOnOne, OO_PRESET } from './oneonone';
+import { useTexts } from './texts';
 import { Icon, LoadBar, useUI, todayKST } from './ui';
 import { clearDraftsFor, sweepDrafts } from './drafts';
 import Login from './views/Login';
@@ -135,7 +136,7 @@ export default function App() {
       if (notify) ui.toast('최신 내용으로 새로 고쳤습니다.');
     } catch (e) {
       if ((e as { code?: string }).code === 'AUTH') authLost();
-      else ui.alert('불러오기 오류', `데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.\n(${(e as Error).message})`);
+      else ui.alert('불러오지 못했습니다', `잠시 후 [새로고침]을 눌러 주세요.\n(${(e as Error).message})`);
     } finally { setSyncing(false); }
   }, [ui, authLost]);
 
@@ -149,7 +150,7 @@ export default function App() {
     });
     if (!ok) return;
     try { await api.resetAll('전체 초기화'); await loadStaff(); ui.alert('초기화 완료', '전체 데이터를 지웠습니다.'); }
-    catch (e) { ui.alert('초기화 오류', `초기화 과정 중 오류가 발생했습니다: ${(e as Error).message}`); }
+    catch (e) { ui.alert('초기화하지 못했습니다', (e as Error).message); }
   };
 
   const newSession = (m: Module): SurveySession => {
@@ -305,7 +306,7 @@ export default function App() {
         {me && view.name === 'ooAnalysis' && canAnalyze('1on1') && (
           <>
             <Head label="대외비 · 5명 이상 단위만" title="1on1 분석" />
-            <OneOnOneAdmin sessions={sessions} assignments={assignments} />
+            <OneOnOneAdmin sessions={sessions} assignments={assignments} me={me} />
           </>
         )}
         {me && (view.name === 'groupShared' || view.name === 'ooShared') && (
@@ -345,13 +346,16 @@ function Success({ name, sessionId, onDashboard, onLogout, onNext }: {
   const leftHere = same?.targets ? same.targets.filter((t) => !t.submitted).length : 0;
   const other = items?.find((x) => x.session.id !== sessionId && (x.targets ? x.targets.some((t) => !t.submitted) : !x.general?.submitted));
   const headRef = useRef<HTMLHeadingElement>(null);
+  const tx = useTexts();
   useEffect(() => { headRef.current?.focus(); }, []);
+  const oo = same ? isOneOnOne(same.session) : false;
   return (
     <div className="done card pad-lg stack s24">
       <div className="ok-mark"><Icon name="checkCircle" /></div>
       <div className="stack s8">
         <h1 ref={headRef} tabIndex={-1}>제출했습니다.</h1>
         <p className="muted">{name} 님, 시간 내 참여해 주셔서 감사합니다.</p>
+        {items && <p className="small">{tx(oo ? 'oo.done' : 'group.done')}</p>}
         {leftHere > 0 && <p className="small">이 진단에서 평가할 리더가 <b>{leftHere}명</b> 남았습니다.</p>}
       </div>
       <div className="btns stack-sm" style={{ justifyContent: 'center' }}>

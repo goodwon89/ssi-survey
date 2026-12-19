@@ -5,6 +5,7 @@ import { AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { api, ApiError, IS_PREVIEW, type AuthState } from '../api';
 import { GROUP_COMPANIES, MODULE_BRANDS, type UserProfile } from '../types';
 import { ConsentBox } from './Consent';
+import { useTexts } from '../texts';
 
 interface Props { onLoggedIn: (s: AuthState) => void }
 type Tab = 'user' | 'staff';
@@ -81,6 +82,7 @@ function PwInput({ id, value, onChange, auto, placeholder, invalid }: { id: stri
 }
 
 function EmployeeLogin({ companies, busy, setBusy, setError, fail, ErrorBox, onLoggedIn }: Common) {
+  const tx = useTexts();
   const [company, setCompany] = useState('');
   const [empId, setEmpId] = useState('');
   const [secret, setSecret] = useState('');
@@ -142,7 +144,7 @@ function EmployeeLogin({ companies, busy, setBusy, setError, fail, ErrorBox, onL
       <div className="stack s8">
         <span className="label">진단 참여</span>
         <h2 className="auth-h">본인 인증</h2>
-        <p className="muted small">처음 로그인하시면 생년월일 6자리로 들어와 비밀번호를 정합니다.</p>
+        <p className="muted small">{tx('login.help')}</p>
       </div>
       {ErrorBox}
       <div className="field">

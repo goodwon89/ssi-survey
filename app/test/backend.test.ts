@@ -297,6 +297,36 @@ ok((store.mail || []).some((m) => m.subject.includes('가입 승인 요청')), '
   ok(C({ action: 'cleanDemo', token: AT, confirmText: '예시 정리' }).data.removed === 1, '예시(DM27) 정리');
 }
 
+console.log('자동 독려 · 안내 문구 · 개선 과제');
+{
+  // 문구
+  ok(C({ action: 'texts' }).ok && Object.keys(C({ action: 'texts' }).data).length === 0, '안내 문구: 기본값만(바꾼 것 없음)');
+  ok(C({ action: 'saveTexts', token: AT, texts: { 'group.duration': '12분', 'remind.subject': '[{제목}] 꼭 참여 부탁드립니다' } }).data['group.duration'] === '12분', '안내 문구 저장');
+  ok(C({ action: 'texts' }).data['group.duration'] === '12분', '저장한 문구는 로그인 전에도 읽힘');
+  ok(C({ action: 'saveTexts', token: AT, texts: { 'group.duration': '' } }).data['group.duration'] === undefined, '빈 값이면 기본값으로');
+  // 자동 독려: 오늘 시작하는 회차
+  ok(C({ action: 'saveSession', token: AT, session: { id: 'R27', title: '독려 시험', ...PRESETS.조직문화, startDate: kst(0), endDate: kst(7), createdAt: '', autoRemind: true } }).ok, '자동 독려 켠 회차');
+  C({ action: 'uploadAssignments', token: AT, sessionId: 'R27', rows: [{ ...person('R001', '자동가', '상상인', '900101'), '진단 구분': '일반', 이메일: 'r1@ssi.test' }, { ...person('R002', '자동나', '상상인', '900102'), '진단 구분': '일반' }] });
+  const before = (store.mail || []).length;
+  gas.autoRemind();
+  const got = (store.mail || []).slice(before);
+  ok(got.length === 1 && got[0].to === 'r1@ssi.test' && got[0].subject === '[독려 시험] 꼭 참여 부탁드립니다' && got[0].body.includes('자동가님') && got[0].body.includes('12분') === false, '오픈 안내 메일(이메일 있는 미참여자만, 문구 치환)', got[0]);
+  gas.autoRemind();
+  ok((store.mail || []).length === before + 1, '같은 단계는 한 번만');
+  const st = C({ action: 'remindPreview', token: AT, sessionId: 'R27' }).data;
+  ok(st.on && st.steps[0].sent === 1 && st.steps[1].step === 'd7', '자동 독려 일정·발송 기록');
+  // 개선 과제
+  const KT2 = C({ action: 'staffLogin', id: 'mi@ssi.test', password: 'Affiliate-2027m' }).data.token;
+  ok(C({ action: 'saveAction', token: AT, item: { sessionId: 'O27', unit: '상상인|경영본부|', area: '대화의 질', text: '월 1회 1on1 고정', owner: '팀장' } }).data.length === 1, '개선 과제 저장(인재경영실)');
+  ok(C({ action: 'saveAction', token: KT2, item: { sessionId: 'O27', unit: '상상인|경영본부|', text: 'x' } }).code === 'FORBIDDEN', '그룹사 HR은 다른 회사 과제 저장 불가');
+  ok(C({ action: 'saveAction', token: KT2, item: { sessionId: 'O27', unit: '엠아이텍|품질본부|', text: '격주 1on1' } }).ok, '그룹사 HR은 자사 과제 저장');
+  ok(C({ action: 'listActions', token: KT2, sessionIds: ['O27'] }).data.length === 1, '그룹사 HR은 자사 과제만 봄');
+  const a1 = C({ action: 'listActions', token: AT, sessionIds: ['O27'] }).data;
+  ok(a1.length === 2, '인재경영실은 전체');
+  ok(C({ action: 'saveAction', token: AT, item: { ...a1[0], status: '완료' } }).data.find((x: any) => x.id === a1[0].id).status === '완료', '과제 상태 변경');
+  ok(C({ action: 'deleteAction', token: AT, id: a1[0].id }).data.length === 1, '과제 삭제');
+}
+
 console.log('잠금 · 초기화');
 for (let i = 0; i < 5; i++) C({ action: 'login', company: '상상인', empId: 'A001', secret: 'Wrong0000' });
 ok(C({ action: 'login', company: '상상인', empId: 'A001', secret: 'Hello2027' }).error?.includes('로그인이 제한'), '5회 실패 → 잠금');

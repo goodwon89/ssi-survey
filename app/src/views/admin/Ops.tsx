@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { api, type CompanyRow, type LogRow, type PurgeInfo } from '../../api';
 import { RETENTION_YEARS } from '../Consent';
 import { fmtDateTime, useUI } from '../../ui';
+import { fillPreview, loadTexts, setTextsCache, TEXT_DEFAULTS, TEXT_DEFS } from '../../texts';
 
 const ACTION_LABEL: Record<string, string> = {
   saveSession: '회차 저장', deleteSession: '회차 삭제', archiveSession: '회차 보관', restoreSession: '보관 해제', uploadAssignments: '명단 업로드',
@@ -14,7 +15,8 @@ const ACTION_LABEL: Record<string, string> = {
   cleanDemo: '예시 데이터 정리', resetAll: '전체 초기화', backup: '자동 백업',
 };
 
-export default function Ops({ tab, master, onResetAll }: { tab: '그룹사 목록' | '작업 기록' | '데이터 관리'; master: boolean; onResetAll: () => void }) {
+export default function Ops({ tab, master, onResetAll }: { tab: '안내 문구' | '그룹사 목록' | '작업 기록' | '데이터 관리'; master: boolean; onResetAll: () => void }) {
+  if (tab === '안내 문구') return <Texts />;
   if (tab === '그룹사 목록') return <Companies master={master} />;
   if (tab === '작업 기록') return <Log />;
   return <Data master={master} onResetAll={onResetAll} />;
@@ -183,5 +185,64 @@ function Data({ master, onResetAll }: { master: boolean; onResetAll: () => void 
         </section>
       )}
     </>
+  );
+}
+
+/** 안내 문구: 바꾼 것만 저장, 비우면 기본값 */
+function Texts() {
+  const ui = useUI();
+  const [over, setOver] = useState<Record<string, string> | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { loadTexts(true).then((v) => { setOver(v); setDraft(v); }); }, []);
+  if (!over) return <div className="empty">불러오는 중…</div>;
+  const val = (k: string) => draft[k] ?? '';
+  const changed = TEXT_DEFS.filter((d) => (draft[d.key] || '') !== (over[d.key] || ''));
+  const save = async () => {
+    setBusy(true);
+    try {
+      const body: Record<string, string | null> = {};
+      changed.forEach((d) => { const v = (draft[d.key] || '').trim(); body[d.key] = !v || v === TEXT_DEFAULTS[d.key] ? null : v; });
+      const next = await api.saveTexts(body);
+      setOver(next); setDraft(next); setTextsCache(next);
+      ui.toast('안내 문구를 저장했습니다. 임직원 화면과 메일에 바로 적용됩니다.');
+    } catch (e) { ui.alert('저장하지 못했습니다', (e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const groups = [...new Set(TEXT_DEFS.map((d) => d.group))];
+  return (
+    <section className="card admin-section stack s24">
+      <div className="row between">
+        <div className="stack s8">
+          <h2>안내 문구</h2>
+          <p className="small muted">임직원이 보는 서약·응답 보호 안내·완료 화면과 독려 메일 문구입니다. 비워 두면 기본 문구를 씁니다. 메일 문구의 {'{이름}'} 같은 표시는 보낼 때 실제 값으로 바뀝니다.</p>
+        </div>
+        <button className="btn sm" onClick={save} disabled={busy || !changed.length}>{busy ? '저장하는 중…' : changed.length ? `변경 ${changed.length}건 저장` : '저장'}</button>
+      </div>
+      {groups.map((g) => (
+        <div key={g} className="stack s16">
+          <h3 className="small strong">{g}</h3>
+          {TEXT_DEFS.filter((d) => d.group === g).map((d) => {
+            const custom = !!(over[d.key] || '').trim();
+            return (
+              <div key={d.key} className="field text-edit">
+                <label htmlFor={`tx-${d.key}`}>{d.label} {custom ? <span className="chip acc">바꿈</span> : <span className="chip line">기본</span>}</label>
+                {d.help && <span className="help">{d.help}</span>}
+                {d.multiline
+                  ? <textarea id={`tx-${d.key}`} rows={d.key.startsWith('remind.') ? 7 : 3} value={val(d.key)} placeholder={TEXT_DEFAULTS[d.key]} onChange={(e) => setDraft({ ...draft, [d.key]: e.target.value })} />
+                  : <input id={`tx-${d.key}`} type="text" value={val(d.key)} placeholder={TEXT_DEFAULTS[d.key]} onChange={(e) => setDraft({ ...draft, [d.key]: e.target.value })} />}
+                <div className="row between">
+                  <span className="tiny faint">{d.vars ? `쓸 수 있는 표시: ${d.vars}` : ''}</span>
+                  {custom && <button type="button" className="btn xs ghost" onClick={() => setDraft({ ...draft, [d.key]: '' })}>기본 문구로</button>}
+                </div>
+                {d.key.startsWith('remind.') && d.multiline && (
+                  <details className="tiny"><summary>미리보기</summary><p className="pre muted" style={{ marginTop: 6 }}>{fillPreview(val(d.key) || TEXT_DEFAULTS[d.key], {})}</p></details>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </section>
   );
 }

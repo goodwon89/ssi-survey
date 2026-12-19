@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { api, ApiError } from '../../api';
-import type { Assignment, SurveySession } from '../../types';
+import type { Assignment, StaffUser, SurveySession } from '../../types';
+import ActionPlans from './ActionPlans';
 import { Icon, fmtDay, useUI } from '../../ui';
 import { stamp } from '../../excel';
 import { ShareBar } from './SharedResults';
@@ -15,9 +16,11 @@ interface Props {
   sessions: SurveySession[]; assignments: Assignment[];
   /** 경영진·그룹사 HR: 인재경영실이 공유한 결과(읽기 전용) */
   shared?: { rows: OoRow[]; sessionId: string; label: string };
+  /** 개선 과제 편집 권한 판단 */
+  me?: StaffUser;
 }
 
-const TABS = ['요약', '4분면 맵', '팀별 유형·솔루션', '영역·문항', '정기성 분포', '교차 분석', '서술형', '응답률', '리더 리포트', '연도 비교'] as const;
+const TABS = ['요약', '4분면 맵', '팀별 유형·솔루션', '영역·문항', '정기성 분포', '교차 분석', '서술형', '응답률', '리더 리포트', '연도 비교', '개선 과제'] as const;
 type Tab = (typeof TABS)[number];
 
 const f1 = (v: number | null | undefined) => (v == null ? '–' : v.toFixed(1));
@@ -32,7 +35,7 @@ function TypeChip({ t }: { t: OoType | null }) {
   return <span className={`chip ${OO_TYPES[t].tone}`}>{OO_TYPES[t].priority ? '★ ' : ''}{t}</span>;
 }
 
-export default function OneOnOneAdmin({ sessions, assignments, shared }: Props) {
+export default function OneOnOneAdmin({ sessions, assignments, shared, me }: Props) {
   const ui = useUI();
   const list = useMemo(() => sessions.filter((s) => isOneOnOne(s) && (!shared || s.id === shared.sessionId)).sort((a, b) => b.startDate.localeCompare(a.startDate)), [sessions, shared]);
   const [sid, setSid] = useState('');
@@ -52,7 +55,7 @@ export default function OneOnOneAdmin({ sessions, assignments, shared }: Props) 
     try {
       const [r, p] = await Promise.all([api.oneOnOneResults(sid), api.submissions(sid)]);
       setRows(r); setParticipants(p.map((x) => x.empId));
-    } catch (e) { setRows([]); ui.alert('불러오기 오류', e instanceof ApiError ? e.message : String(e)); }
+    } catch (e) { setRows([]); ui.alert('응답을 불러오지 못했습니다', e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); }
   };
   useEffect(() => { load(); }, [sid]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -103,6 +106,10 @@ export default function OneOnOneAdmin({ sessions, assignments, shared }: Props) 
           {tab === '서술형' && <Texts r={res} />}
           {tab === '응답률' && <Participation r={res} />}
           {tab === '리더 리포트' && <LeaderReport r={res} />}
+          {tab === '개선 과제' && session && <ActionPlans sessionId={session.id} prevSessionIds={sessions.filter((x) => isOneOnOne(x) && x.id !== session.id).map((x) => x.id)}
+            units={res.units.filter((u) => u.level !== '회사').map((u) => ({ unit: `${u.co}|${u.hq}|${u.level === '팀' ? u.team : ''}`, label: u.name, score: u.y, note: u.type ? `${u.type} · ${u.n}명` : `${u.n}명` }))}
+            scoreLabel="효과성 Y" fmt={f2} areas={SUBSCALES.map((x) => x.name)}
+            canEdit={(unit) => !!me && (me.role === 'GROUP_HR' || (me.role === 'AFFILIATE_MANAGER' && unit.split('|')[0] === me.company))} />}
           {tab === '연도 비교' && <YearCompare cur={res} list={list.filter((s) => s.id !== sid)} assignments={assignments} company={company} />}
         </section>
       )}

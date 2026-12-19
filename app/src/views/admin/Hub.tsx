@@ -135,6 +135,8 @@ export default function Hub({ me, sessions: all, users, errors24h = 0, onOpen, o
         ) : <p className="home-week-empty">앞으로 7일 안에 시작하거나 마감하는 진단이 없습니다.</p>}
       </section>
 
+      {hr && <YearPlan sessions={all} today={today} onOpen={onOpen} />}
+
       {hr && (
         <section className="card home-admin" aria-labelledby="home-admin">
           <span className="icon-chip" aria-hidden="true"><UserCog /></span>
@@ -149,5 +151,38 @@ export default function Hub({ me, sessions: all, users, errors24h = 0, onOpen, o
         </section>
       )}
     </div>
+  );
+}
+
+/** 연간 운영 일정: 회차마다 명단 준비(시작 14일 전) · 오픈 · 마감 · 결과 공유(마감 30일 뒤), 1on1은 매년 3월 권장 */
+function YearPlan({ sessions, today, onOpen }: { sessions: SurveySession[]; today: string; onOpen: Props['onOpen'] }) {
+  const ev: { date: string; label: string; s?: SurveySession; m: Module; hint?: boolean }[] = [];
+  sessions.filter((s) => !s.archived && s.endDate >= addDays(today, -45)).forEach((s) => {
+    const m = moduleOf(s);
+    ev.push({ date: addDays(s.startDate, -14), label: `${s.title} 명단 준비·오픈 점검`, s, m });
+    ev.push({ date: s.startDate, label: `${s.title} 오픈`, s, m });
+    ev.push({ date: s.endDate, label: `${s.title} 마감`, s, m });
+    ev.push({ date: addDays(s.endDate, 30), label: `${s.title} 결과 공유·개선 과제`, s, m });
+  });
+  const y = Number(today.slice(0, 4));
+  const nextMarch = today.slice(5) < '03-01' ? `${y}-03-02` : `${y + 1}-03-02`;
+  const hasOo = sessions.some((s) => moduleOf(s) === '1on1' && !s.archived && s.startDate >= addDays(nextMarch, -45) && s.startDate <= addDays(nextMarch, 45));
+  if (!hasOo) ev.push({ date: addDays(nextMarch, -14), label: `${nextMarch.slice(0, 4)} SSI 1on1 회차 만들기(3월 운영 권장)`, m: '1on1', hint: true });
+  const list = ev.filter((e) => e.date >= addDays(today, -7)).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8);
+  return (
+    <section className="card home-week year-plan" aria-labelledby="year-plan">
+      <div className="home-week-head"><h2 id="year-plan"><CalendarRange aria-hidden="true" />운영 일정 <span className="mod-sub">다가오는 단계 8개</span></h2></div>
+      {list.length ? (
+        <ol className="plan-list">
+          {list.map((e, i) => (
+            <li key={i} className={e.date < today ? 'past' : e.hint ? 'hint' : ''}>
+              <span className="plan-date mono">{md(e.date)}</span>
+              <button type="button" className="link-btn" onClick={() => onOpen(e.m, 'manage')}>{e.label}</button>
+              <span className="micro">{e.m === '1on1' ? 'SSI 1on1' : 'Group Survey'}</span>
+            </li>
+          ))}
+        </ol>
+      ) : <p className="home-week-empty">예정된 회차가 없습니다.</p>}
+    </section>
   );
 }

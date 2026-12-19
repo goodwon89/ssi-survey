@@ -28,7 +28,7 @@ const MAX_FAIL = 5;
 const LOCK_MINUTES = 10;
 
 const SHEETS = {
-  sessions: ['id', 'title', 'description', 'guidanceText', 'type', 'surveyType', 'startDate', 'endDate', 'createdAt', 'questions', 'sectionHeaders', 'archived'],
+  sessions: ['id', 'title', 'description', 'guidanceText', 'type', 'surveyType', 'startDate', 'endDate', 'createdAt', 'questions', 'sectionHeaders', 'archived', 'autoRemind'],
   assignments: ['sessionId', '사번', '이름', '그룹사명', '본부(실)', '팀', '직위', '직책', '입사일', '직군', '한국나이', '성별', '고용형태', '생년월일', '진단 구분', '피진단자와의 관계', '피진단자 성명', '피진단자 사번', '이메일'],
   accounts: ['사번', 'salt', 'hash', 'updatedAt', 'failCount', 'lockedUntil', 'consentAt'],
   results: ['resultId', 'timestamp', 'sessionId', 'empId', 'name', 'targetEmpId', 'targetEmpName', 'relation', 'employeeInfo', 'answers', 'startedAt'],
@@ -42,7 +42,20 @@ const SHEETS = {
   companies: ['name', 'order', 'active'],
   shares: ['id', 'kind', 'sessionId', 'snapshotId', 'label', 'audience', 'sharedAt', 'sharedBy'],
   errors: ['timestamp', 'action', 'message'],
+  remindLog: ['sessionId', 'step', 'date', 'sent'],
+  texts: ['key', 'value', 'updatedAt', 'updatedBy'],
+  actions: ['id', 'sessionId', 'unit', 'area', 'text', 'owner', 'status', 'createdAt', 'updatedAt', 'updatedBy'],
 };
+/* 안내 문구 기본값(메일). 화면 문구 기본값은 app/src/texts.ts — 같은 키는 같은 문구로 맞춤 */
+const TEXT_DEFAULTS_ = {
+  'remind.subject': '[{제목}] 참여 안내',
+  'remind.open': '{이름}님, 안녕하세요. 그룹 인재경영실입니다.\n\n「{제목}」을 오늘부터 {마감}까지 진행합니다. {소요} 정도 걸리며, 중간에 나가도 응답은 저장됩니다.\n\n참여: {링크}\n(그룹사 선택 → 사번 → 비밀번호 또는 생년월일 6자리)\n\n응답은 통계로만 보고하며, 응답 때문에 불이익을 받는 일은 없습니다.',
+  'remind.mid': '{이름}님, 안녕하세요. 그룹 인재경영실입니다.\n\n「{제목}」 마감이 {마감}({남은일}일 남음)입니다. 아직 참여 기록이 없어 다시 안내드립니다. {소요} 정도 걸립니다.\n\n참여: {링크}\n\n이미 참여하셨다면 이 메일은 넘기셔도 됩니다.',
+  'remind.last': '{이름}님, 안녕하세요. 그룹 인재경영실입니다.\n\n「{제목}」이 내일({마감}) 마감됩니다. 아직 참여 기록이 없어 마지막으로 안내드립니다.\n\n참여: {링크}\n\n바쁘신 중에 시간 내주셔서 감사합니다.',
+  'group.duration': '10분',
+  'oo.duration': '5분',
+};
+const REMIND_STEPS_ = [{ step: 'open', days: null }, { step: 'd7', days: 7 }, { step: 'd3', days: 3 }, { step: 'd1', days: 1 }];
 const DEFAULT_COMPANIES_ = ['상상인', '상상인증권', '상상인저축은행', '상상인플러스저축은행', '상상인선박기계', '시너지이노베이션', '엠아이텍', '바스노바', '메디카코리아'];
 const BACKUP_FOLDER_ = 'SSI Survey 백업';
 const BACKUP_KEEP_ = 30;
@@ -90,7 +103,7 @@ function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('SSI Survey')
     .addItem('총괄관리자 설정·비밀번호 재설정 링크', 'promptMasterSetup')
-    .addItem('자동 백업 켜기(매일 밤 2시)', 'installBackupTrigger')
+    .addItem('자동 백업·독려 켜기', 'installBackupTrigger')
     .addItem('지금 백업하기', 'dailyBackup')
     .addItem('시트 초기 설정(setup)', 'setup')
     .addToUi();
@@ -146,7 +159,7 @@ function doGet() {
 }
 
 function doPost(e) {
-  positionCache_ = null; sessionsCache_ = null; assignCache_ = null;
+  positionCache_ = null; sessionsCache_ = null; assignCache_ = null; textsCache_ = null;
   let req;
   try {
     req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
@@ -171,6 +184,7 @@ function doPost(e) {
 const ROUTES = {
   // 공개
   companies: function () { return companies_(); },
+  texts: function () { return textsMap_(); },
   login: login_,
   setPassword: setPassword_,
   staffLogin: staffLogin_,
@@ -217,6 +231,11 @@ const ROUTES = {
   sharedSnapshot: function (req) { const u = staff_(req); const sh = shareFor_(u, req.id, 'group'); log_(u.adminId, 'sharedSnapshot', sh.id); return getSnapshot_(sh.snapshotId); },
   sharedOneOnOne: function (req) { const u = staff_(req); const sh = shareFor_(u, req.id, 'oneonone'); log_(u.adminId, 'sharedOneOnOne', sh.id); return sharedOneOnOne_(u, sh); },
   // 운영
+  saveTexts: function (req) { const u = staff_(req); needHr_(u); needAny_(u, 'edit'); return saveTexts_(u, req.texts); },
+  remindPreview: function (req) { const u = staff_(req); needHr_(u); needSession_(u, req.sessionId, 'view'); return remindStatus_(req.sessionId); },
+  listActions: function (req) { return listActions_(staff_(req), req.sessionIds); },
+  saveAction: function (req) { return saveAction_(staff_(req), req.item); },
+  deleteAction: function (req) { return deleteAction_(staff_(req), req.id); },
   listLog: function (req) { needHr_(staff_(req)); return listLog_(req); },
   listErrors: function (req) { needHr_(staff_(req)); return listErrors_(); },
   listCompanies: function (req) { staff_(req); return companyRows_(); },
@@ -526,6 +545,7 @@ function saveSession_(admin, session) {
     session.surveyType === '다면' ? '다면' : '일반', str_(session.startDate), str_(session.endDate),
     (prev && prev.createdAt) || session.createdAt || now_(), JSON.stringify(session.questions || []), JSON.stringify(session.sectionHeaders || []),
     prev && prev.archived ? 'Y' : '',
+    session.autoRemind ? 'Y' : '',
   ];
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -1188,17 +1208,7 @@ function remindMail_(admin, req) {
   const s = findSession_(str_(req.sessionId));
   if (!s) throw userError_('회차를 찾을 수 없습니다.');
   const co = str_(req.company);
-  const done = {};
-  submissions_(s.id).forEach(function (x) { done[x.empId + (x.targetEmpId ? '|' + x.targetEmpId + '|' + x.relation : '')] = 1; });
-  const pending = {};
-  assignments_().filter(function (r) { return r.sessionId === s.id && (!co || r['그룹사명'] === co); }).forEach(function (r) {
-    const id = normId_(r['사번']);
-    const key = s.surveyType === '다면' && r['진단 구분'] === '다면' ? id + '|' + normId_(r['피진단자 사번']) + '|' + r['피진단자와의 관계'] : id;
-    if (done[key] || (s.type === OO_TYPE_ && done[id])) return;
-    if (!pending[id]) pending[id] = { email: str_(r['이메일']), name: r['이름'], n: 0 };
-    pending[id].n++;
-  });
-  const list = Object.keys(pending).map(function (k) { return pending[k]; });
+  const list = pendingPeople_(s, co);
   const withMail = list.filter(function (x) { return x.email; });
   let quota = 0;
   try { quota = MailApp.getRemainingDailyQuota(); } catch (e) { throw userError_('메일 보내기 권한이 아직 없습니다. 스프레드시트에서 [SSI Survey → 지금 백업하기]를 한 번 실행해 권한을 승인해 주세요.'); }
@@ -1209,7 +1219,7 @@ function remindMail_(admin, req) {
   const body = str_(req.body);
   if (!body) throw userError_('메일 본문을 입력해 주세요.');
   withMail.forEach(function (x) {
-    MailApp.sendEmail({ to: x.email, subject: subject, body: body.replace(/\{이름\}/g, x.name || '') , name: '상상인그룹 인재경영실' });
+    MailApp.sendEmail({ to: x.email, subject: fillText_(subject, s, x), body: fillText_(body, s, x), name: '상상인그룹 인재경영실' });
   });
   log_(admin.adminId, 'remindMail', s.id + (co ? ' / ' + co : '') + ' / ' + withMail.length + '통');
   return { sent: withMail.length, skipped: list.length - withMail.length };
@@ -1301,6 +1311,7 @@ function cleanDemo_(admin) {
 
 /* ---------- 자동 백업: 스프레드시트 사본을 Drive 폴더에, 최근 30개 보관 ---------- */
 function dailyBackup() {
+  try { ensureRemindTrigger_(); } catch (e) { /* 권한 승인 전 */ }
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const it = DriveApp.getFoldersByName(BACKUP_FOLDER_);
   const folder = it.hasNext() ? it.next() : DriveApp.createFolder(BACKUP_FOLDER_);
@@ -1315,8 +1326,163 @@ function dailyBackup() {
 function installBackupTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'dailyBackup') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('dailyBackup').timeBased().everyDays(1).atHour(2).inTimezone(TZ).create();
+  ensureRemindTrigger_();
   dailyBackup();
-  try { SpreadsheetApp.getUi().alert('매일 밤 2시에 Drive [' + BACKUP_FOLDER_ + '] 폴더로 백업합니다(최근 ' + BACKUP_KEEP_ + '개 보관). 첫 백업을 방금 만들었습니다.'); } catch (e) { /* 편집기 실행 */ }
+  try { SpreadsheetApp.getUi().alert('매일 밤 2시에 Drive [' + BACKUP_FOLDER_ + '] 폴더로 백업합니다(최근 ' + BACKUP_KEEP_ + '개 보관). 첫 백업을 방금 만들었습니다. 자동 독려 메일은 매일 오전 9시에 확인해 보냅니다(회차에서 켠 경우만).'); } catch (e) { /* 편집기 실행 */ }
+}
+
+
+/* ---------- 미참여자 · 안내 문구 채우기 ---------- */
+function pendingPeople_(s, co) {
+  const done = {};
+  submissions_(s.id).forEach(function (x) { done[x.empId + (x.targetEmpId ? '|' + x.targetEmpId + '|' + x.relation : '')] = 1; });
+  const pending = {};
+  assignments_().filter(function (r) { return r.sessionId === s.id && (!co || r['그룹사명'] === co); }).forEach(function (r) {
+    const id = normId_(r['사번']);
+    const key = s.surveyType === '다면' && r['진단 구분'] === '다면' ? id + '|' + normId_(r['피진단자 사번']) + '|' + r['피진단자와의 관계'] : id;
+    if (done[key] || (s.type === OO_TYPE_ && done[id])) return;
+    if (!pending[id]) pending[id] = { email: str_(r['이메일']), name: r['이름'], n: 0 };
+    pending[id].n++;
+  });
+  return Object.keys(pending).map(function (k) { return pending[k]; });
+}
+function fillText_(t, s, person) {
+  const tx = textsMap_();
+  const left = Math.round((Date.parse(s.endDate) - Date.parse(today_())) / 86400000);
+  const dur = tx[s.type === OO_TYPE_ ? 'oo.duration' : 'group.duration'] || TEXT_DEFAULTS_[s.type === OO_TYPE_ ? 'oo.duration' : 'group.duration'];
+  return String(t || '')
+    .replace(/\{이름\}/g, (person && person.name) || '')
+    .replace(/\{제목\}/g, s.title || '')
+    .replace(/\{마감\}/g, s.endDate || '')
+    .replace(/\{남은일\}/g, String(Math.max(0, left)))
+    .replace(/\{소요\}/g, dur)
+    .replace(/\{링크\}/g, APP_URL_);
+}
+
+/* ---------- 안내 문구 관리(texts 시트: 바꾼 것만 저장, 없으면 기본값) ---------- */
+let textsCache_ = null;
+function textsMap_() {
+  if (textsCache_) return textsCache_;
+  ensureSheet_('texts');
+  const out = {};
+  readAll_('texts').forEach(function (r) { if (str_(r.key)) out[r.key] = String(r.value); });
+  textsCache_ = out;
+  return out;
+}
+function saveTexts_(admin, texts) {
+  if (!texts || typeof texts !== 'object') throw userError_('저장할 문구가 없습니다.');
+  ensureSheet_('texts');
+  const sh = sheet_('texts');
+  const keys = readColumn_('texts', 'key');
+  Object.keys(texts).forEach(function (k) {
+    if (!/^[a-z0-9.]{3,40}$/i.test(k)) throw userError_('문구 이름이 올바르지 않습니다: ' + k);
+    const v = texts[k] === null ? null : String(texts[k]).slice(0, 4000);
+    const idx = keys.indexOf(k);
+    if (v === null || v === '') { if (idx >= 0) { sh.deleteRow(idx + 2); keys.splice(idx, 1); } return; }
+    const row = [k, v, now_(), admin.adminId];
+    if (idx >= 0) sh.getRange(idx + 2, 1, 1, 4).setNumberFormat('@').setValues([row]);
+    else { sh.appendRow(row); keys.push(k); }
+  });
+  textsCache_ = null;
+  log_(admin.adminId, 'saveTexts', Object.keys(texts).join(', '));
+  return textsMap_();
+}
+
+/* ---------- 자동 독려: 오픈일 · 마감 7·3·1일 전, 미참여자 중 이메일 있는 사람에게 한 번씩 ---------- */
+function remindStep_(s, today) {
+  const left = Math.round((Date.parse(s.endDate) - Date.parse(today)) / 86400000);
+  if (s.startDate === today) return 'open';
+  if (left === 7) return 'd7';
+  if (left === 3) return 'd3';
+  if (left === 1) return 'd1';
+  return '';
+}
+function remindStatus_(sessionId) {
+  ensureSheet_('remindLog');
+  const s = findSession_(sessionId);
+  const log = readAll_('remindLog').filter(function (r) { return r.sessionId === sessionId; });
+  const steps = REMIND_STEPS_.map(function (x) {
+    const date = x.days === null ? s.startDate : Utilities.formatDate(new Date(Date.parse(s.endDate) - x.days * 86400000), TZ, 'yyyy-MM-dd');
+    const hit = log.filter(function (r) { return r.step === x.step; })[0];
+    return { step: x.step, date: date, sent: hit ? Number(hit.sent) : null };
+  });
+  let quota = null;
+  try { quota = MailApp.getRemainingDailyQuota(); } catch (e) { quota = null; }
+  const pend = pendingPeople_(s, '');
+  return { on: !!s.autoRemind, steps: steps, pending: pend.length, withEmail: pend.filter(function (x) { return x.email; }).length, quota: quota };
+}
+function autoRemind() {
+  positionCache_ = null; sessionsCache_ = null; assignCache_ = null; textsCache_ = null;
+  const today = today_();
+  ensureSheet_('remindLog');
+  const sent = readAll_('remindLog');
+  const tx = textsMap_();
+  listSessions_().filter(function (s) { return s.autoRemind && !s.archived && s.startDate <= today && today <= s.endDate; }).forEach(function (s) {
+    const step = remindStep_(s, today);
+    if (!step || sent.some(function (r) { return r.sessionId === s.id && r.step === step; })) return;
+    const tKey = step === 'open' ? 'remind.open' : step === 'd1' ? 'remind.last' : 'remind.mid';
+    const body = tx[tKey] || TEXT_DEFAULTS_[tKey];
+    const subject = tx['remind.subject'] || TEXT_DEFAULTS_['remind.subject'];
+    const people = pendingPeople_(s, '').filter(function (x) { return x.email; });
+    let n = 0;
+    for (let i = 0; i < people.length; i++) {
+      if (MailApp.getRemainingDailyQuota() < 1) break;
+      MailApp.sendEmail({ to: people[i].email, subject: fillText_(subject, s, people[i]), body: fillText_(body, s, people[i]), name: '상상인그룹 인재경영실' });
+      n++;
+    }
+    sheet_('remindLog').appendRow([s.id, step, today, String(n)]);
+    log_('system', 'autoRemind', s.id + ' / ' + step + ' / ' + n + '통' + (n < people.length ? ' (한도 초과로 ' + (people.length - n) + '명 못 보냄)' : ''));
+  });
+}
+function ensureRemindTrigger_() {
+  const has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'autoRemind'; });
+  if (!has) ScriptApp.newTrigger('autoRemind').timeBased().everyDays(1).atHour(9).inTimezone(TZ).create();
+}
+
+/* ---------- 개선 과제: 결과를 본 뒤 조직(팀)별로 1~2개, 다음 회차에서 점수 변화와 함께 봄 ---------- */
+function actionAllowed_(u, unit) {
+  if (u.role === 'GROUP_HR') return LEVEL_RANK_[u.access.group] >= 2 || LEVEL_RANK_[u.access.oneonone] >= 2;
+  if (u.role === 'AFFILIATE_MANAGER') return String(unit).split('|')[0] === u.company;
+  return false;
+}
+function listActions_(u, sessionIds) {
+  ensureSheet_('actions');
+  const ids = Array.isArray(sessionIds) ? sessionIds.map(String) : [];
+  return readAll_('actions').filter(function (r) {
+    if (ids.length && ids.indexOf(r.sessionId) < 0) return false;
+    if (u.role === 'AFFILIATE_MANAGER') return String(r.unit).split('|')[0] === u.company;
+    return true;
+  });
+}
+function saveAction_(u, a) {
+  const unit = str_(a && a.unit), text = str_(a && a.text), sid = str_(a && a.sessionId);
+  if (!sid || !findSession_(sid)) throw userError_('회차를 찾을 수 없습니다.');
+  if (!unit) throw userError_('조직을 골라 주세요.');
+  if (!text) throw userError_('개선 과제를 적어 주세요.');
+  if (!actionAllowed_(u, unit)) throw denied_();
+  ensureSheet_('actions');
+  const sh = sheet_('actions');
+  const ids = readColumn_('actions', 'id');
+  const id = str_(a.id) || 'A' + Utilities.getUuid().slice(0, 8);
+  const idx = ids.indexOf(id);
+  const status = ['계획', '진행 중', '완료'].indexOf(str_(a.status)) >= 0 ? str_(a.status) : '계획';
+  const prev = idx >= 0 ? readAll_('actions')[idx] : null;
+  if (prev && !actionAllowed_(u, prev.unit)) throw denied_();
+  const row = [id, sid, unit, str_(a.area).slice(0, 60), text.slice(0, 300), str_(a.owner).slice(0, 60), status, prev ? prev.createdAt : now_(), now_(), u.adminId];
+  if (idx >= 0) sh.getRange(idx + 2, 1, 1, row.length).setNumberFormat('@').setValues([row]);
+  else sh.appendRow(row);
+  log_(u.adminId, 'saveAction', sid + ' / ' + unit);
+  return listActions_(u, [sid]);
+}
+function deleteAction_(u, id) {
+  ensureSheet_('actions');
+  const rows = readAll_('actions');
+  const idx = rows.findIndex(function (r) { return r.id === str_(id); });
+  if (idx < 0) throw userError_('개선 과제를 찾을 수 없습니다.');
+  if (!actionAllowed_(u, rows[idx].unit)) throw denied_();
+  sheet_('actions').deleteRow(idx + 2);
+  log_(u.adminId, 'deleteAction', rows[idx].sessionId + ' / ' + rows[idx].unit);
+  return listActions_(u, [rows[idx].sessionId]);
 }
 
 function deleteResult_(admin, req) {
@@ -1390,6 +1556,7 @@ function listSessions_() {
       id: r.id, title: r.title, description: r.description, guidanceText: r.guidanceText, type: r.type,
       surveyType: r.surveyType === '다면' ? '다면' : '일반', startDate: r.startDate, endDate: r.endDate, createdAt: r.createdAt,
       questions: parse_(r.questions, []), sectionHeaders: parse_(r.sectionHeaders, []), archived: r.archived === 'Y',
+      autoRemind: r.autoRemind === 'Y',
     };
   });
   return sessionsCache_;
@@ -1404,7 +1571,7 @@ function findSession_(id) {
 }
 
 function sessionMeta_(s) {
-  return { id: s.id, title: s.title, description: s.description, guidanceText: s.guidanceText, type: s.type, surveyType: s.surveyType, startDate: s.startDate, endDate: s.endDate, createdAt: s.createdAt, archived: !!s.archived };
+  return { id: s.id, title: s.title, description: s.description, guidanceText: s.guidanceText, type: s.type, surveyType: s.surveyType, startDate: s.startDate, endDate: s.endDate, createdAt: s.createdAt, archived: !!s.archived, autoRemind: !!s.autoRemind };
 }
 
 let positionCache_ = null;

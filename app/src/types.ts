@@ -38,6 +38,8 @@ export interface SurveySession {
   sectionHeaders?: SectionHeader[];
   /** 보관(목록·임직원 화면에서 숨김, 응답은 보존) */
   archived?: boolean;
+  /** 자동 독려 메일(오픈일·마감 7·3·1일 전) */
+  autoRemind?: boolean;
   /** 관리 화면용: 들어온 응답 수(인재경영실만) */
   responses?: number;
 }

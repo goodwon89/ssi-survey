@@ -10,6 +10,9 @@ export interface CompanyRow { name: string; order: number; active: boolean }
 export interface PurgeInfo { cutoff: string; sessions: string[]; assignments: number; results: number; oneonone: number; participation: number; accounts: number }
 export interface DraftData { answers: Record<string, string | number | string[]>; pledged?: boolean; startedAt?: string; updatedAt?: string }
 
+export interface ActionItem { id: string; sessionId: string; unit: string; area: string; text: string; owner: string; status: '계획' | '진행 중' | '완료'; createdAt: string; updatedAt: string; updatedBy: string }
+export interface RemindStatus { on: boolean; steps: { step: 'open' | 'd7' | 'd3' | 'd1'; date: string; sent: number | null }[]; pending: number; withEmail: number; quota: number | null }
+
 export interface SnapshotMeta { id: string; createdAt: string; adminId: string; label: string; size: number }
 
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.trim() || '';
@@ -67,6 +70,12 @@ const token = () => store.get()?.token;
 
 export const api = {
   companies: () => call<string[]>({ action: 'companies' }),
+  texts: () => call<Record<string, string>>({ action: 'texts' }),
+  saveTexts: (texts: Record<string, string | null>) => call<Record<string, string>>({ action: 'saveTexts', token: token(), texts }),
+  remindPreview: (sessionId: string) => call<RemindStatus>({ action: 'remindPreview', token: token(), sessionId }),
+  listActions: (sessionIds: string[]) => call<ActionItem[]>({ action: 'listActions', token: token(), sessionIds }),
+  saveAction: (item: Partial<ActionItem> & { sessionId: string; unit: string; text: string }) => call<ActionItem[]>({ action: 'saveAction', token: token(), item }),
+  deleteAction: (id: string) => call<ActionItem[]>({ action: 'deleteAction', token: token(), id }),
   login: (company: string, empId: string, secret: string) => call<LoginResult>({ action: 'login', company, empId, secret }),
   setPassword: (setupToken: string, password: string, consent: boolean) => call<LoginResult>({ action: 'setPassword', setupToken, password, consent }),
   consent: () => call<boolean>({ action: 'consent', token: token() }),

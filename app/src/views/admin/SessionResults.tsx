@@ -5,6 +5,7 @@ import * as XLSX from 'xlsx';
 import type { Assignment, SubmissionKey, SurveySession } from '../../types';
 import { Icon, dday, fmtDay, useUI } from '../../ui';
 import { daysLeft } from '../../types';
+import { fillPreview, useTexts } from '../../texts';
 import { withMeta } from '../../seed';
 import { isOneOnOne } from '../../oneonone';
 
@@ -102,9 +103,9 @@ export default function SessionResults({ session, assignments, setAssignments, o
     setBusy(true);
     try {
       const rows = await api.exportResults(session.id);
-      if (!rows.length) return ui.alert('알림', '참여한 데이터가 없습니다.');
+      if (!rows.length) return ui.alert('받을 응답이 없습니다', '아직 제출된 응답이 없습니다.');
       exportResults(withMeta(session), rows);
-    } catch (e) { ui.alert('오류', e instanceof ApiError ? e.message : '결과를 불러오는데 실패했습니다.'); }
+    } catch (e) { ui.alert('결과를 내려받지 못했습니다', e instanceof ApiError ? e.message : '잠시 후 다시 시도해 주세요.'); }
     finally { setBusy(false); }
   };
 
@@ -112,7 +113,7 @@ export default function SessionResults({ session, assignments, setAssignments, o
     try {
       setSubs(await api.deleteResult({ sessionId: session.id, empId: a.사번, targetEmpId: multi ? a['피진단자 사번'] : undefined, relation: multi ? a['피진단자와의 관계'] : undefined }));
       ui.toast('응답을 삭제했습니다. 해당 임직원이 다시 응답할 수 있습니다.');
-    } catch (e) { ui.alert('오류', (e as Error).message || '삭제에 실패했습니다.'); }
+    } catch (e) { ui.alert('응답을 지우지 못했습니다', (e as Error).message || '잠시 후 다시 시도해 주세요.'); }
     setConfirmKey(null);
   };
 
@@ -120,7 +121,7 @@ export default function SessionResults({ session, assignments, setAssignments, o
     try {
       setAssignments(await api.deleteAssignment({ sessionId: session.id, empId: a.사번, targetEmpId: multi ? a['피진단자 사번'] : undefined, relation: multi ? a['피진단자와의 관계'] : undefined }));
       ui.toast('해당 대상자의 배정이 성공적으로 삭제되었습니다.');
-    } catch (e) { ui.alert('오류', (e as Error).message || '대상자 삭제에 실패했습니다.'); }
+    } catch (e) { ui.alert('배정을 지우지 못했습니다', (e as Error).message || '잠시 후 다시 시도해 주세요.'); }
     setConfirmKey(null);
   };
 
@@ -172,7 +173,7 @@ export default function SessionResults({ session, assignments, setAssignments, o
           <div className="btns">
             <button className="btn sm line" onClick={() => { setSubs(null); load(); }}><Icon name="refresh" className="icon sm" />새로고침</button>
             {!oo && !companyView && <button className="btn sm" onClick={download} disabled={busy || !subs?.length}><Icon name="download" className="icon sm" />결과 엑셀 다운로드 ({subs?.length ?? 0}건)</button>}
-            <button className="btn sm sec2" onClick={() => (incompleteAll.length ? exportIncomplete(session, incompleteAll) : ui.alert('알림', '미참여자가 없습니다.'))}><Icon name="download" className="icon sm" />미참여자 엑셀 다운로드 ({incompleteAll.length}건)</button>
+            <button className="btn sm sec2" onClick={() => (incompleteAll.length ? exportIncomplete(session, incompleteAll) : ui.alert('미참여자가 없습니다', '배정된 모든 인원이 참여했습니다.'))}><Icon name="download" className="icon sm" />미참여자 엑셀 다운로드 ({incompleteAll.length}건)</button>
           </div>
         </div>
 
@@ -284,10 +285,12 @@ function RemindPanel({ session, pending, group, companyView }: { session: Survey
   const ui = useUI();
   const left = daysLeft(session.endDate);
   const people = [...new Map(pending.filter((a) => group === '전체' || (a.그룹사명 || '미지정') === group).map((a) => [a.사번, a])).values()];
-  const url = typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
-  const def = `{이름}님, 안녕하세요. 그룹 인재경영실입니다.\n\n「${session.title}」 응답 마감이 ${fmtDay(session.endDate)}${left >= 0 ? `(${left === 0 ? '오늘' : `${left}일 남음`})` : ''}입니다. 아직 참여 기록이 없어 안내드립니다.\n\n참여: ${url}\n(그룹사 선택 → 사번 → 비밀번호 또는 생년월일 6자리)\n\n응답은 통계로만 보고하며, 응답 때문에 불이익을 받는 일은 없습니다. 10분 정도 걸립니다.`;
+  const tx = useTexts();
+  const oo = isOneOnOne(session);
+  const def = tx(left <= 1 ? 'remind.last' : 'remind.mid');
   const [body, setBody] = useState(def);
-  const [subject, setSubject] = useState(`[${session.title}] 마감 전 참여 부탁드립니다`);
+  const [subject, setSubject] = useState(tx('remind.subject'));
+  const fill = (t: string, name?: string) => fillPreview(t, { 이름: name, 제목: session.title, 마감: session.endDate, 남은일: Math.max(0, left), 소요: tx(oo ? 'oo.duration' : 'group.duration'), 링크: window.location.origin + window.location.pathname });
   const [info, setInfo] = useState<{ pending: number; withEmail: number; quota: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const scope = group === '전체' ? undefined : group;
@@ -307,10 +310,10 @@ function RemindPanel({ session, pending, group, companyView }: { session: Survey
       <summary><Icon name="chat" className="icon sm" />미참여자 독려 <span className="chip warn">{people.length}명{scope ? ` · ${scope}` : ''}</span>{left >= 0 && left <= 3 && <span className="chip bad">마감 {left === 0 ? '오늘' : `${left}일 전`}</span>}</summary>
       <div className="stack s12" style={{ marginTop: 12 }}>
         {!companyView && <div className="field"><label htmlFor="rm-s">메일 제목</label><input id="rm-s" type="text" value={subject} onChange={(e) => setSubject(e.target.value)} /></div>}
-        <div className="field"><label htmlFor="rm-b">안내 문구</label><span className="help">{'{이름}'}은 받는 사람 이름으로 바뀝니다. 메신저에 붙일 때는 직접 고쳐 주세요.</span>
+        <div className="field"><label htmlFor="rm-b">안내 문구</label><span className="help">{'{이름} {제목} {마감} {남은일} {소요} {링크}'}는 보낼 때 실제 값으로 바뀝니다. 기본 문구는 [계정·권한 관리 → 안내 문구]에서 바꿉니다.</span>
           <textarea id="rm-b" rows={8} value={body} onChange={(e) => setBody(e.target.value)} /></div>
         <div className="row" style={{ gap: 8 }}>
-          <button className="btn sm line" onClick={() => copy(body.replace(/\{이름\}님, /g, ''), '안내 문구를 복사했습니다.')}>문구 복사</button>
+          <button className="btn sm line" onClick={() => copy(fill(body.replace(/\{이름\}님, /g, '')), '안내 문구를 복사했습니다.')}>문구 복사</button>
           <button className="btn sm line" onClick={() => copy(people.map((a) => `${a.이름}\t${a.사번}\t${a.그룹사명 || ''}\t${a.팀 || ''}`).join('\n'), `미참여자 ${people.length}명을 복사했습니다.`)}>미참여자 명단 복사</button>
           {!companyView && (info
             ? <><span className="small">이메일 있음 <b>{info.withEmail}</b>/{info.pending}명 · 오늘 남은 발송 {info.quota}통</span><button className="btn sm" onClick={send} disabled={busy || !info.withEmail}>메일 보내기</button></>

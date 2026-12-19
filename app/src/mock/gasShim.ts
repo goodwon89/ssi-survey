@@ -146,7 +146,7 @@ export function createGasRuntime(store: Store, onChange: () => void) {
     load(code: string) {
       const names = Object.keys(globals);
       // eslint-disable-next-line @typescript-eslint/no-implied-eval
-      const factory = new Function(...names, `${code}\n;return { doPost, setup, hashSecret_, sheet_, readAll_, bootstrapMaster_, writeUser_ };`);
+      const factory = new Function(...names, `${code}\n;return { doPost, setup, hashSecret_, sheet_, readAll_, bootstrapMaster_, writeUser_, autoRemind };`);
       const api = factory(...names.map((n) => (globals as Record<string, unknown>)[n]));
       return {
         ...api,

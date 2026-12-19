@@ -25,7 +25,7 @@ export default function Accounts({ me, onResetAll, onUsers }: Props) {
   const [resetId, setResetId] = useState('');
   const master = me.access.master;
   const [opts, setOpts] = useState<string[]>(GROUP_COMPANIES);
-  const [tab, setTab] = useState<'계정' | '그룹사 목록' | '작업 기록' | '데이터 관리'>('계정');
+  const [tab, setTab] = useState<'계정' | '안내 문구' | '그룹사 목록' | '작업 기록' | '데이터 관리'>('계정');
   useEffect(() => { api.listCompanies().then((l) => setOpts(l.filter((c) => c.active).map((c) => c.name))).catch(() => { /* 기본 목록 */ }); }, [tab]);
 
   const set = (list: StaffUser[]) => { setUsers(list); onUsers(list); };
@@ -58,7 +58,7 @@ export default function Accounts({ me, onResetAll, onUsers }: Props) {
     <>
       {!master && <div className="banner info" style={{ marginBottom: 16 }}>조회 전용입니다. 계정 승인·권한 변경은 총괄관리자만 할 수 있습니다.</div>}
       <div className="tabs" role="tablist" aria-label="계정·운영" style={{ marginBottom: 16 }}>
-        {(['계정', '그룹사 목록', '작업 기록', '데이터 관리'] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}{t === '계정' && pending.length ? ` (${pending.length})` : ''}</button>)}
+        {(['계정', '안내 문구', '그룹사 목록', '작업 기록', '데이터 관리'] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}{t === '계정' && pending.length ? ` (${pending.length})` : ''}</button>)}
       </div>
       {tab !== '계정' ? <Ops tab={tab} master={master} onResetAll={onResetAll} /> : <>
 
