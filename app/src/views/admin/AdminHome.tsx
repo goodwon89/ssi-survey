@@ -150,7 +150,7 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
                 {(st === '준비' || st === '진행 중') && <Checklist s={s} rows={assignments.filter((a) => a.sessionId === s.id)} />}
               </div>
               <div className="btns">
-                <button className="btn sm" onClick={() => onResults(s)}>참여 현황</button>
+                <button className="btn sm line" onClick={() => onResults(s)}>참여 현황</button>
                 <button className="btn sm line" onClick={() => onEdit(s)}>{(s.responses ?? 0) > 0 || oo ? '기간·안내 수정' : '수정·문항'}</button>
                 {s.archived
                   ? <button className="btn sm ghost" onClick={() => archive(s, false)}>보관 풀기</button>

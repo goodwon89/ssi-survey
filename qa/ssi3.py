@@ -111,7 +111,7 @@ with sync_playwright() as p:
     pg.click("[role=tab]:has-text('리더별')"); pg.click("button:has-text('리더 리포트 일괄 인쇄')"); pg.wait_for_selector(".print-batch")
     nrep = pg.locator(".print-batch .print-report").count(); ok(nrep >= 1, f"A9 리더 리포트 일괄 {nrep}명")
     pg.click("button.back"); pg.wait_for_selector("[role=tab]:has-text('요약')")
-    pg.fill("input[aria-label='스냅샷 이름']", "2027 조직문화 결과(경영진)"); pg.click("button:has-text('스냅샷으로 저장')"); pg.wait_for_timeout(1200)
+    pg.click(".save-share > summary"); pg.fill("input[aria-label='스냅샷 이름']", "2027 조직문화 결과(경영진)"); pg.click("button:has-text('스냅샷으로 저장')"); pg.wait_for_timeout(1200)
     pg.click(".share-bar summary"); pg.select_option("#sh-snap", index=1); pg.click(".share-bar button:has-text('공유')"); pg.click(".modal button:has-text('공유')"); pg.wait_for_timeout(600)
     ok("1건 공유 중" in pg.locator(".share-bar summary").inner_text(), "A4 경영진에게 결과 공유")
     shot(pg, "h03-analysis-share")

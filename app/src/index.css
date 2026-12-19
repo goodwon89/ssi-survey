@@ -436,3 +436,10 @@ footer.ftr a{color:var(--text-2)}
 .plan-list li.past{opacity:1}
 .plan-list li.past .plan-date,.plan-list li.past .link-btn,.plan-list li.past .micro{color:var(--text-3)}
 .quick-roster .tiny.faint{color:var(--text-2)}
+.plan-list li.soon .link-btn{font-weight:700;color:var(--ink)}
+.plan-date{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.plan-date .chip{min-height:18px;padding:0 6px;font-size:11px}
+.save-share{border-top:1px solid var(--subtle);padding-top:12px}
+.save-share > summary{cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;min-height:36px}
+.save-share[open] > summary{margin-bottom:12px}
+.save-share .an-snap{border-top:0;padding-top:0}

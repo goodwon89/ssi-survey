@@ -172,6 +172,8 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
           <div className="field" style={{ gridColumn: 'span 3' }}><span className="flabel">응답 품질</span>
             <label className="check small" style={{ minHeight: 44 }}><input id="an-ex" type="checkbox" checked={exStraight} onChange={(e) => setExStraight(e.target.checked)} />일자형 응답 제외(점수 문항 중 같은 점수 {ANALYSIS_RULES.straightRatio * 100}% 이상, 리더 본인 평가는 유지)</label></div>
         </div>
+        <details className="save-share">
+          <summary>스냅샷·공유 <span className="chip line">저장 {snaps?.length ?? 0}</span></summary>
         <div className="row between an-snap">
           <div className="row">
             <select aria-label="저장된 스냅샷" value={snapPick} onChange={(e) => setSnapPick(e.target.value)} style={{ width: 300 }}>
@@ -187,6 +189,7 @@ export default function Analysis({ sessions: raw, assignments, setSessions }: Pr
           </div>
         </div>
         <ShareBar kind="group" snapshots={snaps} />
+        </details>
         {busy && <div className="empty">{busy}</div>}
       </section>
 
