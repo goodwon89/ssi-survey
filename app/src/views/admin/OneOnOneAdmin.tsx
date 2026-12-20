@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import { api, ApiError } from '../../api';
 import type { Assignment, StaffUser, SurveySession } from '../../types';
 import ActionPlans from './ActionPlans';
+import type { ActionItem } from '../../api';
 import { Icon, fmtDay, useUI } from '../../ui';
 import { stamp } from '../../excel';
 import { ShareBar } from './SharedResults';
@@ -44,6 +45,7 @@ export default function OneOnOneAdmin({ sessions, assignments, shared, me }: Pro
   const [participants, setParticipants] = useState<string[]>([]);
   const [tab, setTab] = useState<Tab>('요약');
   const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState(false);
 
   useEffect(() => { if (!sid && list.length) setSid(list[0].id); }, [list, sid]);
   const session = list.find((s) => s.id === sid) || null;
@@ -65,6 +67,8 @@ export default function OneOnOneAdmin({ sessions, assignments, shared, me }: Pro
 
   if (!list.length) return <div className="card pad-lg empty">아직 1on1 진단 회차가 없습니다. [SSI 1on1] 화면에서 회차를 만들고 명단을 올려 주세요.</div>;
 
+  if (report && res && session) return <OoReport r={res} session={session} company={company} onClose={() => setReport(false)} />;
+
   return (
     <div className="stack s24">
       <section className="card admin-section stack s16 no-print">
@@ -84,7 +88,8 @@ export default function OneOnOneAdmin({ sessions, assignments, shared, me }: Pro
           </div>
           <div className="btns">
             {!shared && <button className="btn line" onClick={load} disabled={busy}><Icon name="refresh" className="icon sm" />새로고침</button>}
-            <button className="btn" onClick={() => res && exportOo(res)} disabled={!res || !res.n}><Icon name="download" className="icon sm" />분석 엑셀</button>
+            <button className="btn line" onClick={() => res && exportOo(res)} disabled={!res || !res.n}><Icon name="download" className="icon sm" />분석 엑셀</button>
+            <button className="btn" onClick={() => setReport(true)} disabled={!res || !res.n}><Icon name="file" className="icon sm" />현황 보고서</button>
           </div>
         </div>
         {!shared && <ShareBar kind="oneonone" sessionId={sid} defaultLabel={session ? `${session.title} 결과` : ''} />}
@@ -107,8 +112,8 @@ export default function OneOnOneAdmin({ sessions, assignments, shared, me }: Pro
           {tab === '응답률' && <Participation r={res} />}
           {tab === '리더 리포트' && <LeaderReport r={res} />}
           {tab === '개선 과제' && session && <ActionPlans sessionId={session.id} prevSessionIds={sessions.filter((x) => isOneOnOne(x) && x.id !== session.id).map((x) => x.id)}
-            units={res.units.filter((u) => u.level !== '회사').map((u) => ({ unit: `${u.co}|${u.hq}|${u.level === '팀' ? u.team : ''}`, label: u.name, score: u.y, note: u.type ? `${u.type} · ${u.n}명` : `${u.n}명` }))}
-            scoreLabel="효과성 Y" fmt={f2} areas={SUBSCALES.map((x) => x.name)}
+            units={actionUnits(res)}
+            scoreLabel="효과성 Y" fmt={f2} areas={SUBSCALES.map((x) => x.name)} typeOrder={[...OO_TYPE_ORDER]}
             canEdit={(unit) => !!me && (me.role === 'GROUP_HR' || (me.role === 'AFFILIATE_MANAGER' && unit.split('|')[0] === me.company))} />}
           {tab === '연도 비교' && <YearCompare cur={res} list={list.filter((s) => s.id !== sid)} assignments={assignments} company={company} />}
         </section>
@@ -505,4 +510,109 @@ function exportOo(r: OoResult) {
   add('키워드', r.keywords.map((k) => ({ 범위: k.scope, 문항: k.qid.toUpperCase(), 낱말: k.word, 횟수: k.count })));
   if (r.participation) add('응답률', r.participation.byOrg.map((o) => ({ 그룹사: o.co, '본부(실)': o.hq, 팀: o.team, 대상: o.assigned, 참여: o.done, 응답률: `${pct(o.done, o.assigned)}%` })));
   XLSX.writeFile(wb, `SSI1on1_${r.session.id}${r.company ? '_' + r.company : ''}_분석_${stamp()}.xlsx`);
+}
+
+/** 개선 과제용 조직 목록: 팀 유형과 그 유형의 처방(방안 p.7)을 함께 넘김 */
+function actionUnits(r: OoResult) {
+  return r.units.filter((u) => u.level !== '회사').map((u) => ({
+    unit: `${u.co}|${u.hq}|${u.level === '팀' ? u.team : ''}`, label: u.name, score: u.y,
+    note: u.type ? `${u.type} · ${u.n}명` : `${u.n}명`, type: u.type || undefined, solutions: u.type ? OO_TYPES[u.type].solutions : undefined,
+  }));
+}
+
+/** 그룹사 전체 현황 보고서(방안 p.8 STEP 2 산출물) — 인쇄·PDF용 */
+function OoReport({ r, session, company, onClose }: { r: OoResult; session: SurveySession; company: string; onClose: () => void }) {
+  const [actions, setActions] = useState<ActionItem[] | null>(null);
+  useEffect(() => { api.listActions([session.id]).then(setActions).catch(() => setActions([])); }, [session.id]);
+  const rate = r.participation ? pct(r.participation.done, r.participation.assigned) : null;
+  const byType = OO_TYPE_ORDER.map((t) => ({ t, units: r.units.filter((u) => u.type === t) }));
+  const kw = (qid: string) => r.keywords.filter((k) => k.scope === '그룹' && k.qid === qid).slice(0, 10);
+  const end = new Date(Date.parse(session.endDate) + 86400000 * 30).toISOString().slice(0, 10);
+  const fu = new Date(Date.parse(session.endDate) + 86400000 * 60).toISOString().slice(0, 10);
+  return (
+    <div className="stack s16 oo-report">
+      <div className="row between no-print">
+        <button className="back" onClick={onClose}><Icon name="back" className="icon sm" />분석 화면으로</button>
+        <button className="btn sm" onClick={() => window.print()}><Icon name="download" className="icon sm" />인쇄 · PDF로 저장</button>
+      </div>
+      <article className="card pad-lg stack s24 print-report">
+        <header className="stack s8">
+          <span className="label">상상인그룹 인재경영실 · SSI 1on1</span>
+          <h2 className="h2">{session.title} 현황 보고</h2>
+          <p className="small muted">진단 기간 {fmtDay(session.startDate)}~{fmtDay(session.endDate)} · 범위 {company || '그룹 전체'} · 응답 {r.n}명{rate != null ? `(응답률 ${rate}%, ${r.participation!.done}/${r.participation!.assigned})` : ''} · 집계 기준 5명 이상 팀 단위, 개인 식별 불가</p>
+        </header>
+
+        <section className="stack s12">
+          <h3 className="rep-h">1. 핵심 결과</h3>
+          <p className="small">그룹 일관성은 <b>{f1(r.group.x)}점</b>(기준 {OO_RULES.xCut}점), 대화 효과성은 <b>{f2(r.group.y)}점</b>(기준 {OO_RULES.yCut.toFixed(1)}점)입니다. 유형을 나눈 {r.units.filter((u) => u.type).length}개 단위 중 최우선 개선 대상인 형식적 카운팅은 <b>{r.typeCounts['형식적 카운팅']}개</b>, 방치형 {r.typeCounts['방치형']}개, 착한 면담형 {r.typeCounts['착한 면담형']}개, Best Practice {r.typeCounts['Best Practice']}개입니다.</p>
+          <Summary r={r} />
+        </section>
+
+        <section className="stack s12 rep-break">
+          <h3 className="rep-h">2. 4분면 현황 맵</h3>
+          <QuadMap r={r} />
+        </section>
+
+        <section className="stack s12 rep-break">
+          <h3 className="rep-h">3. 유형별 단위와 처방</h3>
+          {byType.map(({ t, units }) => (
+            <div key={t} className="stack s8">
+              <div className="row between"><b>{OO_TYPES[t].priority ? '★ ' : ''}{t} · {units.length}개 단위</b><span className="small muted">핵심 처방: {OO_TYPES[t].key}</span></div>
+              {units.length ? <p className="small">{units.map((u) => `${u.name}(${u.n}명, X ${f1(u.x)} · Y ${f2(u.y)})`).join(' / ')}</p> : <p className="small faint">해당 단위 없음</p>}
+              <ul className="small rep-ul">{OO_TYPES[t].solutions.map((x) => <li key={x}>{x}</li>)}</ul>
+            </div>
+          ))}
+          {r.unclassified.length > 0 && <p className="tiny faint">5명 미만이라 분류에서 뺀 응답: {r.unclassified.map((u) => `${u.name} ${u.n}명`).join(', ')}</p>}
+        </section>
+
+        <section className="stack s12">
+          <h3 className="rep-h">4. 영역별 점수</h3>
+          <Areas r={r} />
+        </section>
+
+        <section className="stack s12 rep-break">
+          <h3 className="rep-h">5. 서술형 의견 키워드</h3>
+          {(['q21', 'q22'] as const).map((id) => (
+            <div key={id} className="stack s8">
+              <b className="small">{id.toUpperCase()} {qText(id)}</b>
+              {kw(id).length ? <div className="row" style={{ gap: 6 }}>{kw(id).map((k) => <span key={k.word} className="chip line">{k.word} {k.count}</span>)}</div> : <span className="small faint">2회 이상 나온 낱말이 없습니다.</span>}
+            </div>
+          ))}
+        </section>
+
+        <section className="stack s12">
+          <h3 className="rep-h">6. 유형별 실행 현황</h3>
+          {actions === null ? <p className="small faint">불러오는 중…</p> : <TypeRollup units={actionUnits(r)} actions={actions} />}
+        </section>
+
+        <section className="stack s8">
+          <h3 className="rep-h">7. 다음 단계</h3>
+          <ul className="small rep-ul">
+            <li>결과 공유: {fmtDay(end)}까지 그룹사·본부 리더에게 리더 리포트 전달</li>
+            <li>맞춤형 F/U: {fmtDay(fu)}까지 유형별 처방 실행(형식적 카운팅 최우선), 각 사 주도로 실행 완료 보고</li>
+            <li>다음 진단: 다음 해 3월 같은 문항으로 다시 진단해 연도별 변화 비교</li>
+          </ul>
+        </section>
+        <p className="tiny faint">출처: SSI Survey 1on1 응답({session.id}), 「1on1 운영 현황 분석 및 문화 정착 방안」(인재경영실, 2026.05.19) 산식·유형 기준</p>
+      </article>
+    </div>
+  );
+}
+
+/** 유형별 실행 현황: 단위 수 · 과제를 정한 단위 · 모든 과제를 완료한 단위 */
+export function TypeRollup({ units, actions }: { units: { unit: string; type?: string }[]; actions: ActionItem[] }) {
+  const rows = OO_TYPE_ORDER.map((t) => {
+    const us = units.filter((u) => u.type === t);
+    const withA = us.filter((u) => actions.some((a) => a.unit === u.unit));
+    const done = withA.filter((u) => actions.filter((a) => a.unit === u.unit).every((a) => a.status === '완료'));
+    return { t, n: us.length, a: withA.length, d: done.length, items: actions.filter((a) => us.some((u) => u.unit === a.unit)).length };
+  });
+  return (
+    <div className="tbl-wrap"><table>
+      <thead><tr><th>유형</th><th className="r">단위</th><th className="r">과제를 정한 단위</th><th className="r">과제 수</th><th className="r">실행 완료 단위</th><th className="r">완료율</th></tr></thead>
+      <tbody>{rows.map((x) => (
+        <tr key={x.t}><td><TypeChip t={x.t} /></td><td className="r mono">{x.n}</td><td className="r mono">{x.a}</td><td className="r mono">{x.items}</td><td className="r mono">{x.d}</td><td className="r mono">{x.n ? `${pct(x.d, x.n)}%` : '–'}</td></tr>
+      ))}</tbody>
+    </table></div>
+  );
 }

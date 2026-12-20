@@ -313,6 +313,11 @@ console.log('자동 독려 · 안내 문구 · 개선 과제');
   ok(got.length === 1 && got[0].to === 'r1@ssi.test' && got[0].subject === '[독려 시험] 꼭 참여 부탁드립니다' && got[0].body.includes('자동가님') && got[0].body.includes('12분') === false, '오픈 안내 메일(이메일 있는 미참여자만, 문구 치환)', got[0]);
   gas.autoRemind();
   ok((store.mail || []).length === before + 1, '같은 단계는 한 번만');
+  ok(C({ action: 'saveSession', token: AT, session: { id: 'OR27', title: '1on1 독려 시험', ...OO_PRESET, startDate: kst(-4), endDate: kst(7), createdAt: '', autoRemind: true } }).ok, '1on1 자동 독려 회차');
+  C({ action: 'uploadAssignments', token: AT, sessionId: 'OR27', rows: [{ ...person('R003', '일대일', '상상인', '900103'), '진단 구분': '일반', 이메일: 'r3@ssi.test' }] });
+  const b2 = (store.mail || []).length; gas.autoRemind();
+  ok((store.mail || []).length === b2, '1on1은 마감 7일 전 독려 없음(오픈·3일 전만)');
+  ok(C({ action: 'remindPreview', token: AT, sessionId: 'OR27' }).data.steps.map((x: any) => x.step).join() === 'open,d3', '1on1 독려 단계: 오픈·마감 3일 전');
   const st = C({ action: 'remindPreview', token: AT, sessionId: 'R27' }).data;
   ok(st.on && st.steps[0].sent === 1 && st.steps[1].step === 'd7', '자동 독려 일정·발송 기록');
   // 개선 과제

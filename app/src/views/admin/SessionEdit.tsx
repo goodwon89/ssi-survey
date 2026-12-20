@@ -315,17 +315,18 @@ function RemindSettings({ s, exists, onToggle }: { s: SurveySession; exists: boo
   const [st, setSt] = useState<RemindStatus | null>(null);
   useEffect(() => { if (exists) api.remindPreview(s.id).then(setSt).catch(() => setSt(null)); }, [exists, s.id]);
   const day = (n: number | null) => (n === null ? s.startDate : new Date(Date.parse(s.endDate) - n * 86400000).toISOString().slice(0, 10));
-  const plan = [['open', null], ['d7', 7], ['d3', 3], ['d1', 1]] as const;
+  const oo = isOneOnOne(s);
+  const plan = (oo ? [['open', null], ['d3', 3]] : [['open', null], ['d7', 7], ['d3', 3], ['d1', 1]]) as readonly (readonly [string, number | null])[];
   return (
     <section className="card admin-section stack s12">
       <div className="row between">
         <div className="stack s4">
           <h2>자동 독려 메일</h2>
-          <p className="small muted">켜 두면 아래 날짜 오전 9시에 아직 참여하지 않은 사람에게만 메일을 보냅니다. 명단의 [이메일] 열이 있는 사람만 받습니다.</p>
+          <p className="small muted">켜 두면 아래 날짜 오전 9시에 아직 참여하지 않은 사람에게만 메일을 보냅니다. 명단의 [이메일] 열이 있는 사람만 받습니다.{oo ? ' SSI 1on1은 운영 방안(독려 1~2회)에 맞춰 오픈 안내와 마감 3일 전 두 번만 보냅니다.' : ''}</p>
         </div>
         <label className="switch"><input type="checkbox" checked={!!s.autoRemind} onChange={(e) => onToggle(e.target.checked)} /><span>{s.autoRemind ? '켜짐' : '꺼짐'}</span></label>
       </div>
-      <ul className="remind-plan">
+      <ul className={`remind-plan ${oo ? 'two' : ''}`}>
         {plan.map(([k, n]) => {
           const sent = st?.steps.find((x) => x.step === k)?.sent;
           return <li key={k}><span className="small strong">{STEP_LABEL[k]}</span><span className="small mono">{fmtDay(day(n))}</span><span className="tiny faint">{sent != null ? `${sent}통 보냄` : s.autoRemind ? '예정' : '-'}</span></li>;

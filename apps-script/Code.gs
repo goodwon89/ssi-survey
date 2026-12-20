@@ -56,6 +56,9 @@ const TEXT_DEFAULTS_ = {
   'oo.duration': '5분',
 };
 const REMIND_STEPS_ = [{ step: 'open', days: null }, { step: 'd7', days: 7 }, { step: 'd3', days: 3 }, { step: 'd1', days: 1 }];
+/* SSI 1on1은 방안 p.3대로 독려 1~2회: 오픈 안내 + 마감 3일 전 */
+const OO_REMIND_STEPS_ = ['open', 'd3'];
+function remindSteps_(s) { return s.type === OO_TYPE_ ? REMIND_STEPS_.filter(function (x) { return OO_REMIND_STEPS_.indexOf(x.step) >= 0; }) : REMIND_STEPS_; }
 const DEFAULT_COMPANIES_ = ['상상인', '상상인증권', '상상인저축은행', '상상인플러스저축은행', '상상인선박기계', '시너지이노베이션', '엠아이텍', '바스노바', '메디카코리아'];
 const BACKUP_FOLDER_ = 'SSI Survey 백업';
 const BACKUP_KEEP_ = 30;
@@ -1391,17 +1394,18 @@ function saveTexts_(admin, texts) {
 /* ---------- 자동 독려: 오픈일 · 마감 7·3·1일 전, 미참여자 중 이메일 있는 사람에게 한 번씩 ---------- */
 function remindStep_(s, today) {
   const left = Math.round((Date.parse(s.endDate) - Date.parse(today)) / 86400000);
-  if (s.startDate === today) return 'open';
-  if (left === 7) return 'd7';
-  if (left === 3) return 'd3';
-  if (left === 1) return 'd1';
-  return '';
+  let step = '';
+  if (s.startDate === today) step = 'open';
+  else if (left === 7) step = 'd7';
+  else if (left === 3) step = 'd3';
+  else if (left === 1) step = 'd1';
+  return remindSteps_(s).some(function (x) { return x.step === step; }) ? step : '';
 }
 function remindStatus_(sessionId) {
   ensureSheet_('remindLog');
   const s = findSession_(sessionId);
   const log = readAll_('remindLog').filter(function (r) { return r.sessionId === sessionId; });
-  const steps = REMIND_STEPS_.map(function (x) {
+  const steps = remindSteps_(s).map(function (x) {
     const date = x.days === null ? s.startDate : Utilities.formatDate(new Date(Date.parse(s.endDate) - x.days * 86400000), TZ, 'yyyy-MM-dd');
     const hit = log.filter(function (r) { return r.step === x.step; })[0];
     return { step: x.step, date: date, sent: hit ? Number(hit.sent) : null };

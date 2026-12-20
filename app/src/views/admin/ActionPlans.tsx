@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, type ActionItem } from '../../api';
 import { useUI } from '../../ui';
 
-export interface ActionUnit { unit: string; label: string; score: number | null; note?: string }
+export interface ActionUnit { unit: string; label: string; score: number | null; note?: string; type?: string; solutions?: string[] }
 interface Props {
   sessionId: string;
   /** 같은 기능의 지난 회차 — 그 회차에 정한 과제를 함께 보여 줌 */
@@ -13,10 +13,12 @@ interface Props {
   fmt: (v: number | null) => string;
   areas: string[];
   canEdit: (unit: string) => boolean;
+  /** 유형이 있으면(1on1) 유형별 실행 현황을 함께 보여 줌 */
+  typeOrder?: string[];
 }
 const STATUSES: ActionItem['status'][] = ['계획', '진행 중', '완료'];
 
-export default function ActionPlans({ sessionId, prevSessionIds, units, scoreLabel, fmt, areas, canEdit }: Props) {
+export default function ActionPlans({ sessionId, prevSessionIds, units, scoreLabel, fmt, areas, canEdit, typeOrder }: Props) {
   const ui = useUI();
   const [items, setItems] = useState<ActionItem[] | null>(null);
   const [form, setForm] = useState({ unit: '', area: '', text: '', owner: '' });
@@ -50,10 +52,29 @@ export default function ActionPlans({ sessionId, prevSessionIds, units, scoreLab
     try { merge(await api.deleteAction(a.id)); } catch (e) { ui.alert('지우지 못했습니다', (e as Error).message); }
   };
 
+  const picked = units.find((u) => u.unit === form.unit);
+  const rollup = typeOrder ? typeOrder.map((t) => {
+    const us = units.filter((u) => u.type === t);
+    const withA = us.filter((u) => cur.some((a) => a.unit === u.unit));
+    const done = withA.filter((u) => cur.filter((a) => a.unit === u.unit).every((a) => a.status === '완료'));
+    return { t, n: us.length, a: withA.length, d: done.length };
+  }) : null;
   const shown = units.filter((u) => !onlyMine || cur.some((a) => a.unit === u.unit) || prev.some((a) => a.unit === u.unit));
   return (
     <div className="stack s16">
       <p className="small muted">결과 공유 뒤 조직마다 과제를 1~2개 정해 적어 두면, 다음 회차 결과를 볼 때 지난 과제와 점수를 나란히 봅니다. 과제는 팀장과 함께 정하고, 사람이 아니라 운영 방식(주기·형식·대화 주제)을 적어 주세요.</p>
+      {rollup && (
+        <div className="type-rollup" aria-label="유형별 실행 현황">
+          {rollup.map((x) => (
+            <div key={x.t} className="tr-cell">
+              <span className="small strong">{x.t}</span>
+              <span className="mono">{x.d}<small>/{x.n} 완료</small></span>
+              <span className="tiny faint">과제 정한 단위 {x.a}</span>
+              <div className="bar" aria-hidden="true"><i style={{ width: `${x.n ? (x.d / x.n) * 100 : 0}%` }} /></div>
+            </div>
+          ))}
+        </div>
+      )}
       {editable.length > 0 && (
         <div className="well stack s8">
           <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
@@ -61,8 +82,14 @@ export default function ActionPlans({ sessionId, prevSessionIds, units, scoreLab
               <select id="ap-u" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
                 <option value="">고르세요</option>{editable.map((u) => <option key={u.unit} value={u.unit}>{u.label} ({scoreLabel} {fmt(u.score)})</option>)}
               </select></div>
+            {picked?.solutions && (
+              <div className="field" style={{ flex: '2 1 240px' }}><label htmlFor="ap-s" className="small">{picked.type} 처방에서 고르기</label>
+                <select id="ap-s" value="" onChange={(e) => { if (e.target.value) setForm({ ...form, text: e.target.value, area: form.area || (picked.type || '') }); }}>
+                  <option value="">처방을 고르면 과제 칸에 채워집니다</option>{picked.solutions.map((x) => <option key={x} value={x}>{x}</option>)}
+                </select></div>
+            )}
             <div className="field" style={{ flex: '1 1 140px' }}><label htmlFor="ap-a" className="small">영역</label>
-              <select id="ap-a" value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })}><option value="">선택 안 함</option>{areas.map((a) => <option key={a}>{a}</option>)}</select></div>
+              <select id="ap-a" value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })}><option value="">선택 안 함</option>{[...(picked?.type ? [picked.type] : []), ...areas].map((a) => <option key={a}>{a}</option>)}</select></div>
             <div className="field" style={{ flex: '3 1 260px' }}><label htmlFor="ap-t" className="small">과제</label>
               <input id="ap-t" type="text" maxLength={300} value={form.text} placeholder="예: 격주 화요일 30분 1on1을 팀 일정에 고정" onChange={(e) => setForm({ ...form, text: e.target.value })} /></div>
             <div className="field" style={{ flex: '1 1 120px' }}><label htmlFor="ap-o" className="small">담당</label>

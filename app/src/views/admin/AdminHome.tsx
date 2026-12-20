@@ -3,7 +3,8 @@ import { api, ApiError } from '../../api';
 import { downloadEmployeeTemplate, parseAssignments, MULTI_RULE, type UploadPreview } from '../../excel';
 import * as XLSX from 'xlsx';
 import { GROUP_COMPANIES, moduleOf, sessionStatus, type Assignment, type Module, type SessionStatus, type SurveySession } from '../../types';
-import { Icon, fmtDay, useUI } from '../../ui';
+import { Icon, Modal, fmtDay, useUI } from '../../ui';
+import OoRosterCheck from './OoRosterCheck';
 import { autoMulti, copyAsGeneral, downloadRows, peopleOf, rowsToFile } from '../../rosterTools';
 
 interface Props {
@@ -35,6 +36,7 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
   const mineIds = useMemo(() => new Set(mine.map((s) => s.id)), [mine]);
   const [preview, setPreview] = useState<(UploadPreview & { key: string; file: string; generated?: Partial<Assignment>[]; note?: string }) | null>(null);
   const [srcId, setSrcId] = useState('');
+  const [checkId, setCheckId] = useState('');
 
   const targetKey = uploadSessionId;
   const filtered = useMemo(() => assignments.filter((a) => (filter === 'all' ? mineIds.has(a.sessionId || '') : filter === '__none__' ? !a.sessionId : a.sessionId === filter)), [assignments, filter, mineIds]);
@@ -151,6 +153,7 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
               </div>
               <div className="btns">
                 <button className="btn sm line" onClick={() => onResults(s)}>참여 현황</button>
+                {oo && n > 0 && <button className="btn sm line" onClick={() => setCheckId(s.id)}>집계 미리보기</button>}
                 <button className="btn sm line" onClick={() => onEdit(s)}>{(s.responses ?? 0) > 0 || oo ? '기간·안내 수정' : '수정·문항'}</button>
                 {s.archived
                   ? <button className="btn sm ghost" onClick={() => archive(s, false)}>보관 풀기</button>
@@ -162,6 +165,12 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
           {mine.length === 0 && <div className="empty">{oo ? '아직 1on1 회차가 없습니다. [+ 새 회차]로 시작해 주세요. (매년 3월 운영 권장)' : '아직 진단 회차가 없습니다. [+ 새 회차]로 시작해 주세요.'}</div>}
         </div>
       </section>
+
+      {checkId && (
+        <Modal id="oochk" width={760} title={`[${checkId}] 명단 집계 미리보기`} onClose={() => setCheckId('')} footer={<button className="btn" onClick={() => setCheckId('')}>닫기</button>}>
+          <OoRosterCheck rows={assignments.filter((a) => a.sessionId === checkId)} />
+        </Modal>
+      )}
 
       <section className="card admin-section">
         <div className="row between">
@@ -177,7 +186,9 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
           <div className="stack s16">
             {oo ? (
               <div className="well stack s8 small">
-                <b>1on1 명단에 필요한 열</b>
+                <b>1on1 명단 작성법</b>
+                <p className="muted">한 사람당 한 줄입니다. <b>평가 대상(피진단자)을 적지 않습니다.</b> 팀장·본부장도 응답자로 넣으면, 각자 자기와 1on1을 하는 직속 상사에 대해 답합니다. 응답은 구성원 → 자기 팀, 팀장 → 본부, 본부장 → 회사로 모이므로 [본부(실)]·[팀]·[직책]이 정확해야 합니다. 올리면 검토 화면에서 어느 단위로 모이는지 미리 보여 드립니다.</p>
+                <b>필요한 열</b>
                 <p className="muted">그룹사명 · 사번 · 이름 · 본부(실) · 팀 · 직위 · 직책 · 입사일 · 생년월일 · 진단 구분(일반) · 이메일(선택)</p>
                 <p className="muted">응답에는 사번·이름 대신 <b>그룹사·본부(실)·팀·직위·직책</b>과 <b>입사일로 계산한 근속 구간</b>만 남습니다. 팀이 비어 있으면 본부 단위로 묶입니다. 대상은 성과관리를 진행하는 그룹사 구성원입니다.</p>
               </div>
@@ -288,6 +299,7 @@ export default function AdminHome({ sessions, assignments, setSessions, setAssig
                   </div>
                 )}
                 {!preview.errors.length && !preview.warnings.length && <p className="banner ok small">문제가 없습니다.</p>}
+                {oo && preview.rows.length > 0 && <OoRosterCheck rows={preview.rows as Assignment[]} />}
                 <div className="btns">
                   <button className="btn line" onClick={() => setPreview(null)}>취소</button>
                   <button className="btn" onClick={commit} disabled={busy || preview.errors.length > 0}>{busy ? '저장 중…' : `${preview.rows.length}건 저장`}</button>

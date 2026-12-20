@@ -164,7 +164,14 @@ function YearPlan({ sessions, today, onOpen, stat }: { sessions: SurveySession[]
     ev.push({ date: addDays(s.startDate, -14), label: `${s.title} 명단 준비·오픈 점검`, s, m });
     ev.push({ date: s.startDate, label: `${s.title} 오픈`, s, m });
     ev.push({ date: s.endDate, label: `${s.title} 마감`, s, m });
-    ev.push({ date: addDays(s.endDate, 30), label: `${s.title} 결과 공유·개선 과제`, s, m });
+    if (m === '1on1') {
+      // 방안 p.3·p.8: 분석·결과 공유(1개월) → 맞춤형 F/U(1개월) → 일상 운영(다음 해 3월까지)
+      ev.push({ date: addDays(s.endDate, 30), label: `${s.title} 결과 공유·리더 리포트 전달`, s, m });
+      ev.push({ date: addDays(s.endDate, 31), label: `${s.title} 맞춤형 F/U 시작(유형별 처방)`, s, m });
+      ev.push({ date: addDays(s.endDate, 60), label: `${s.title} F/U 실행 완료 보고 → 일상 운영`, s, m });
+    } else {
+      ev.push({ date: addDays(s.endDate, 30), label: `${s.title} 결과 공유·개선 과제`, s, m });
+    }
   });
   const y = Number(today.slice(0, 4));
   const nextMarch = today.slice(5) < '03-01' ? `${y}-03-02` : `${y + 1}-03-02`;

@@ -443,3 +443,13 @@ footer.ftr a{color:var(--text-2)}
 .save-share > summary{cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;min-height:36px}
 .save-share[open] > summary{margin-bottom:12px}
 .save-share .an-snap{border-top:0;padding-top:0}
+.type-rollup{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.tr-cell{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface)}
+.tr-cell .mono{font-size:20px;font-weight:700}
+.tr-cell small{font-size:12px;font-weight:500;color:var(--text-3)}
+@media (max-width:640px){.type-rollup{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.rep-h{font-size:16px;margin:0;padding-bottom:6px;border-bottom:2px solid var(--ink)}
+.rep-ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:2px}
+@media print{.oo-report .rep-break{break-before:page}.oo-report .no-print,.oo-report .seg-tabs{display:none!important}}
+.remind-plan.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media print{.oo-report .print-report button{display:none!important}.oo-report table tr{break-inside:avoid}}
